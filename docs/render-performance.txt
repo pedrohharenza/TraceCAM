@@ -8,8 +8,222 @@ one large QGraphicsPathItem. Native Windows full-board redraws take ~188 ms;
 hiding this layer reduces the same view to ~18 ms. Generation is a separate
 ~3.2-second initial operation, not the source of continuing pan/zoom delays.
 
-No production rendering behavior was changed during this investigation.
-Experimental variants exist only in tools/profile_rendering.py.
+The original investigation left production rendering unchanged. The subsequent
+implementation and its measured results are documented in the next section;
+the original baseline measurements remain below for comparison.
+
+Bounded tile image cache follow-up (2026-11-26)
+---------------------------------------------
+The current renderer caches repeatedly used footprint tiles as transparent
+images at their exact screen scale and fractional pixel alignment. Integer
+physical-pixel translations reuse images; fractional movement may need another
+image to preserve antialiasing. Tile core clipping still occurs when drawing.
+The original geometry, manufacturing checks and exported files are unchanged.
+
+Each preview owns a 64 MiB least-recently-used cache, with a 4 MiB limit per
+image. Oversized tiles use vectors, avoiding huge allocations at extreme zoom.
+Cache keys include tile identity, scale, pixel phase, render hints and color.
+Rebuilding the preview creates a new cache. Inactive-layer images may remain
+within the budget. The budget covers retained image pixel storage, not all Qt
+objects or process memory; one temporary image may exist during insertion.
+
+Cache admission requires a second use of the same tile resolution/alignment.
+A bounded set of 2,048 candidate keys tracks this. This avoids allocating an
+image for every one-off zoom resolution. The first implementation cached every
+miss and slowed dense changing zoom from roughly 55 to 83 ms; admission removes
+most of that overhead. Images are built synchronously during painting, so cold
+views and newly exposed tiles still cost vector rendering time. No asynchronous
+image generation or approximate zoom images are introduced.
+
+Validation: all 43 tests pass. Cache tests cover least-recently-used eviction,
+the byte budget, oversized rejection, repeated rendering, integer/fractional
+translation and resolution changes. Existing pixel tests cover holes, unequal
+tile seams and three display DPI values. CLI/UI exports remain equivalent.
+
+Reproduce the cache-disabled/cache-enabled comparison:
+  .\.venv\Scripts\python tools/profile_tiling.py --cache --platform windows --samples 12 --output output/tile-cache-native-verified
+The harness measures paint-event duration, not complete input latency. It tests
+static redraw, initial panning, a second warmed panning sequence and changing
+zoom. Both variants use adaptive tiles; previous uniform-vs-adaptive comparisons
+explicitly disable this cache. Synthetic-fixture limitations described below
+still apply. Timings and raw results are recorded with this implementation.
+
+Final isolated native run: Qt 6.12, 998x698 viewport, DPI 1.25, 12 samples.
+Medians below are milliseconds; all reference-board layers remain enabled
+except Travel, while the synthetic fixture draws only the footprint.
+
+Case / operation                  Vectors       Cached
+Reference fit, redraw               33.63        21.66
+Reference fit, initial pan          32.87        29.33
+Reference fit, warmed pan           32.19        21.83
+Reference fit, changing zoom        34.55        33.46
+Reference 8x, redraw                 7.52         5.97
+Reference 8x, warmed pan             6.76         6.24
+Reference 8x, changing zoom         15.80        16.90
+Dense fit, redraw                   55.27         6.75
+Dense fit, initial pan              53.86        31.53
+Dense fit, warmed pan               53.34         7.62
+Dense fit, changing zoom            57.11        58.98
+Dense 8x, redraw                    61.05         4.32
+Dense 8x, initial pan               63.37        34.01
+Dense 8x, warmed pan                64.38         5.62
+Dense 8x, changing zoom             60.28        62.38
+
+Dense warmed redraw improves about 14x and warmed close-up panning about 11x.
+Initial panning improves less because new pixel phases must warm up. Continuous
+zoom remains vector-bound, with a small overhead in these measurements; caching
+does not solve that bottleneck. Retained cache images at the end of each case
+were about 30.7 MiB (reference) and 26.9 MiB (dense), below the 64 MiB limit.
+These are short synthetic movement sequences, not a guarantee of sustained FPS.
+Raw measurements: docs/performance/tile-cache-comparison.json
+
+Adaptive tiling follow-up (2026-11-26)
+-------------------------------------
+Implemented on the same branch, still uncommitted. Dense regions are split
+largest-first into four children, targeting 2,048 core coordinates per leaf.
+Sparse regions remain large. Limits are 256 adaptive leaves, depth 8 and a
+0.001 mm minimum subdivision size; the coordinate target is not a hard limit.
+Padded geometry and pixel-aligned clipping preserve edges at unequal tile
+boundaries. Preparation remains sequential inside the background worker.
+
+Coarse uniform tiles are retained for overview rendering. The renderer selects
+adaptive tiles, overview tiles or the original path according to screen scale
+and available padding. An initial adaptive-only experiment slowed the dense
+overview (about 72 to 102 ms offscreen); the retained overview level and smaller
+common padding avoid that regression in the measured final cases.
+
+Native Windows A/B: Qt 6.12, 998x698 viewport, 1.25 device pixel ratio, 12 measured
+paint events per view after warmup. Both variants use identical geometry and
+current exposure paths, with a frozen copy of the previous uniform tile builder.
+These are static repaint costs at fit and 8x zoom, not end-to-end drag or
+changing-zoom latency. Compare variants within each case, not across fixtures.
+
+Case / view                   Uniform median    Adaptive median    Change
+Reference board, fit                29.59 ms          31.02 ms      5% slower
+Reference board, 8x                  6.88 ms           5.97 ms     13% faster
+Dense synthetic fixture, fit        80.23 ms          51.04 ms     36% faster
+Dense synthetic fixture, 8x        297.67 ms          58.43 ms     80% faster
+
+The stress fixture contains nine quarter-scale copies of the reference burn
+footprint clustered near one corner plus a distant simple pad: 1,058,117 path
+elements. It measures only the footprint layer and is not a validated PCB job.
+The reference case includes all normal layers and 118,203 footprint elements.
+The reference fit view selects overview tiles; both dense views select adaptive.
+Dense close-up observed tail fell from 319.12 to 60.52 ms. This is a substantial
+~5.1x improvement, but still does not meet a 33 ms frame budget for that fixture.
+
+Costs: tile preparation rose from 0.57 to 1.39 seconds for the reference board
+and 4.30 to 14.16 seconds for the dense fixture. Adaptive leaf counts are 170
+and 256, plus 64 and 25 retained overview tiles. Process working set observed
+after each variant rose from 200 to 208 MB and 290 to 383 MB respectively.
+These same-process snapshots include allocator retention and are not isolated
+per-renderer allocation measurements. The adaptive leaf cap bounds item count,
+not total geometry memory. No image cache or parallel tile renderer was added.
+
+Validation: 42 tests pass, including comparison with the original raster output
+at three view scales and DPI 1, 1.25 and 2. Unequal adjacent tiles, holes, narrow
+gaps, fallback rendering, deterministic subdivision, layer visibility and exact
+CLI/UI exports are covered. Original geometry and manufacturing output remain
+unchanged. Larger real boards still need representative interactive profiling.
+
+Reproduce this comparison:
+  .\.venv\Scripts\python tools/profile_tiling.py --platform windows --samples 12 --output output/adaptive-tiling-native
+Saved results: docs/performance/adaptive-comparison.json
+Reference builder: tools/uniform_tile_reference.py (benchmark only)
+
+Initial uniform tiling implementation and evaluation
+--------------------------------------
+Implementation is on feature/ui-rendering-optimization and is not committed.
+
+Changes:
+- Build spatial footprint tiles in the existing preparation worker. Grid size
+  is selected from the path complexity (~2,048 elements per cell) with a cap of
+  16x16 cells. This reference board uses 8x8 cells (64 tiles).
+- Render padded tile geometry through pixel-aligned nonoverlapping core clips.
+  Padding retains the original antialiasing at tile boundaries and the outer
+  artwork edge. Keep an original-vector fallback when cells project to fewer
+  than 24 physical pixels, where padding would not cover a full pixel fringe.
+- Disable scene-item interaction for display-only artwork. View pan/zoom,
+  layer toggles and diagnostic-list navigation remain active.
+- Draw consecutive exposure segments as a continuous path, starting a new
+  subpath after travel. Motion coordinates, validation and exported G-code are
+  unchanged. Exposure path elements fell from 177,970 to 89,579.
+- Do not introduce raster caching yet. Tiling meets the initial redraw/zoom
+  budget without the added cache eviction and invalidation complexity.
+
+Final native Windows evaluation (same input hash, settings, 998x698 viewport,
+1.25 device pixel ratio, Qt version and sample count as the saved baseline):
+
+Operation                       Before median    After median    After tail
+Whole-board default redraw         188.01 ms         27.47 ms       28.71 ms
+Changing zoom                      190.96 ms         28.38 ms       32.31 ms
+8x close-up redraw                  15.11 ms          7.13 ms        9.46 ms
+Burn footprint only                172.70 ms         13.22 ms       see JSON
+Drag update                        192.65 ms         29.52 ms       66.06 ms
+Initial mouse press                 52.27 ms          0.066 ms      single observation
+
+Whole-board redraw improved by ~6.85x; zoom by ~6.73x. Median and observed tail
+for whole-board redraw and zoom meet the 33 ms target. Drag still had a 66 ms
+tail observation in this short run, so this is not a guarantee of uniformly
+smooth 30/60 FPS. Further work can investigate bounded caching if needed.
+
+Tradeoffs: tile preparation adds ~547 ms once per generated preview. Motion
+path construction improved from ~128 to ~67 ms; scene setup fell from ~41 to
+~28 ms. Optimized process working set after the benchmark was ~152 MB, with
+~165 MB peak. The original after-benchmark figure (~168 MB, peak ~194 MB)
+included experimental caching/tile variants, so those memory figures are not
+a like-for-like claim of a memory reduction. No unbounded image cache is used.
+
+Validation: all 41 tests pass. Coverage includes stale worker results, free
+panning, layer visibility, diagnostic navigation and CLI/UI export equality.
+Pixel comparisons cover holes and a thin gap crossing tile boundaries at
+1x, 1.25x and 2x DPI, both tiled and small-scale fallback views. Differences
+are limited to <=4 channel levels and <=0.1% of channels differing by more
+than one level. The actual board preview was also rendered and inspected.
+
+Rerun the current production-renderer evaluation with:
+  .\.venv\Scripts\python tools/profile_rendering.py --production --platform windows --samples 12 --output output/render-optimized-native-final
+
+Versioned result files (left uncommitted with the implementation):
+  docs/performance/native-optimized.json
+  docs/performance/preparation-optimized.txt
+
+The --production option exercises the real worker tiling and display classes,
+with no experimental caching or rendering overrides. Without this option the
+script still provides exploratory monolithic/tile comparisons; use the saved
+baseline JSON for the original pre-optimization results.
+
+Optimization branch baseline
+----------------------------
+Branch: feature/ui-rendering-optimization
+Base: ea9a452 (feature/desktop-ui, desktop UI and rendering benchmarks).
+The measurements below describe the original renderer at this baseline, not an
+optimized production renderer. Raw results are now versioned alongside this
+report so they remain available without the ignored output directory:
+
+  docs/performance/native-baseline.json
+  docs/performance/offscreen-baseline.json
+  docs/performance/preparation-baseline.txt
+
+The JSON files include the exact source hash, configuration, environment,
+per-layer timings, memory observations and experimental comparisons. Keep these
+files unchanged as the before measurements; save future runs separately.
+
+Acceptance criteria for the optimization work
+--------------------------------------------
+- Target <=33 ms median and observed p95 for whole-board redraw and changing
+  zoom on the same native Windows benchmark, viewport, DPI and input settings.
+  Treat 16 ms as a stretch goal, not a result already achieved.
+- Verify drag initiation no longer incurs the measured ~52 ms hit-testing
+  pause, while free panning, cursor-centered zoom and diagnostic focus still work.
+- Preserve holes, fine isolation bands, layer ordering and diagnostic overlays.
+  Check tile boundaries for antialiasing seams at multiple zoom levels and DPI.
+- Keep export artifacts and manufacturing geometry equivalent for identical
+  input/settings. Renderer changes must not alter G-code or validation decisions.
+- Measure added preparation time and memory, bound cache use, and retain the
+  UI's stale-result handling and background generation behavior.
+- Run the regression suite and repeat both the native benchmark and visual
+  checks before comparing the optimized result with these baseline files.
 
 Reproduction
 ------------

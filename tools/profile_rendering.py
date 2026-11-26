@@ -56,6 +56,7 @@ def main():
     parser.add_argument('--output', type=Path, default=ROOT / 'output/render-profile')
     parser.add_argument('--platform', default='offscreen')
     parser.add_argument('--samples', type=int, default=12)
+    parser.add_argument('--production', action='store_true', help='measure the current production renderer, without experimental overrides')
     args = parser.parse_args()
     if args.samples < 3:
         parser.error('use at least 3 samples')
@@ -68,13 +69,14 @@ def main():
     from tracecam.cli import parse_isolation_config, isolation_artifacts
     from tracecam.gerber import load_copper
     from tracecam.isolation import generate_isolation
-    from tracecam.ui import BoardView, painter_path, motion_paths, prepare
+    from tracecam.ui import BoardView, painter_path, motion_paths, footprint_tiles, prepare
 
     report = {'environment': {'python': sys.version, 'os': platform.platform(), 'qt': qVersion(),
               'backend': args.platform, 'samples': args.samples},
               'config': json.loads(args.config.read_text()), 'stages_ms': {}, 'layers': {},
               'frames': {}, 'interactions': {}, 'experiments': {}, 'memory': {}}
     report['source_sha256'] = hashlib.sha256(args.source.read_bytes()).hexdigest()
+    report['renderer'] = 'production' if args.production else 'monolithic experiments'
     app = QApplication([])
     app.setStyle('Fusion')
     if sys.platform == 'win32':
@@ -106,6 +108,10 @@ def main():
     report['memory']['after_paths'] = memory()
     for name, path in layers.items():
         report['layers'][name] = {'path_elements': path.elementCount()}
+    display_data = {'layers': layers}
+    if args.production:
+        display_data['footprint_tiles'] = stage('footprint_tiles', lambda: footprint_tiles(plan.footprint, layers['Burn footprint']))
+        report['layers']['Burn footprint']['tiles'] = len(display_data['footprint_tiles'])
 
     class TimedView(BoardView):
         def __init__(self):
@@ -122,7 +128,7 @@ def main():
     view.resize(1000, 700)
     view.show()
     app.processEvents()
-    stage('scene_setup', lambda: view.display({'layers': layers}, {}))
+    stage('scene_setup', lambda: view.display(display_data, {}))
     app.processEvents()
     report['environment']['viewport'] = [view.viewport().width(), view.viewport().height()]
     report['environment']['device_pixel_ratio'] = view.devicePixelRatioF()
@@ -201,7 +207,10 @@ def main():
                                        'paint': summary(view.paint_times) if view.paint_times else None}
         view.centerOn(center)
 
-    interactions('default')
+    interactions('default', view.isInteractive() if args.production else True)
+    if args.production:
+        finish(report, args, view, prepare)
+        return
     interactions('scene_interaction_disabled', False)
     view.setInteractive(True)
     view.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -278,6 +287,10 @@ def main():
         for item in tiles:
             view.scene().removeItem(item)
     footprint_item.setVisible(True)
+    finish(report, args, view, prepare)
+
+
+def finish(report, args, view, prepare):
     report['memory']['after_benchmark'] = memory()
     view.close()
 

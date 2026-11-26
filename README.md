@@ -29,6 +29,10 @@ Changing any input marks the displayed geometry as stale and disables export unt
 
 Desktop tests run headlessly as part of `python run_tests.py` when the UI extra is installed; otherwise they are skipped. Tests cover background completion, stale results, validation errors, holes/orientation, diagnostic navigation, calibration, and byte-equivalent UI/CLI isolation artifacts.
 
+Complex burn-footprint previews are partitioned into adaptive vector tiles in the background worker: dense regions get smaller tiles, while sparse regions retain larger tiles. Coarser overview tiles and the original vector drawing provide fallbacks at smaller screen scales. Pixel-aligned clipping preserves antialiased edges without tile seams. Artwork does not receive mouse hit-testing, so dragging pans immediately. These display optimizations preserve the original manufacturing geometry and exports, but add preparation time and memory use. Measurements and reproduction instructions are in `docs/render-performance.txt`; run `tools/profile_rendering.py --production` to measure the current renderer, or `tools/profile_tiling.py --platform windows` to compare adaptive and previous uniform tiling.
+
+Repeatedly viewed footprint tiles use a 64 MiB image cache per preview, with least-recently-used eviction. Images preserve the current zoom and display pixel alignment; one-off zoom resolutions and oversized tiles use vectors. Run `tools/profile_tiling.py --cache --platform windows` for a cache-on/cache-off comparison including panning and changing zoom.
+
 ## Generate outline isolation
 
 After installing the `[gerber]` extra as described below:

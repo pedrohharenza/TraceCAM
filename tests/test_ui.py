@@ -99,6 +99,132 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(path.contains(QPointF(4, -4)))
         self.assertFalse(path.contains(QPointF(2, 2)))
 
+    def test_connected_exposure_paths_do_not_bridge_travel(self):
+        from tracecam.core import Machine, MotionJob, Travel, Expose
+        from tracecam.ui import motion_paths
+        job = MotionJob(Machine(**self.config['machine']), (
+            Travel(1, 1), Expose(2, 1, 600, 200), Expose(2, 2, 600, 200),
+            Travel(5, 5), Expose(6, 5, 600, 200)), 1)
+        exposure, travel = motion_paths(job)
+        self.assertEqual(exposure.elementCount(), 5)
+        self.assertTrue(exposure.elementAt(0).isMoveTo())
+        self.assertTrue(exposure.elementAt(3).isMoveTo())
+        self.assertEqual([(exposure.elementAt(i).x, exposure.elementAt(i).y) for i in range(5)],
+                         [(1, -1), (2, -1), (2, -2), (5, -5), (6, -5)])
+        self.assertEqual(travel.elementCount(), 2)
+
+    def test_tiled_render_matches_original_at_multiple_scales(self):
+        import numpy as np
+        from PySide6.QtCore import QRectF, Qt
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtWidgets import QGraphicsScene
+        from shapely.geometry import box, Point
+        from shapely.ops import unary_union
+        from tracecam.ui import FootprintLayer, footprint_tiles, COLORS
+        geometry = box(0, 0, 10, 10).difference(Point(5, 5).buffer(2, quad_segs=600))
+        geometry = geometry.difference(box(0, 4.95, 10, 5.05))
+        # Dense holes in one corner force unequal neighboring quadtree cells.
+        geometry = geometry.difference(unary_union([Point(x, y).buffer(.2, quad_segs=128)
+                                                     for x in (1, 2, 3) for y in (1, 2, 3)]))
+        path = painter_path(geometry)
+        tiles = footprint_tiles(geometry, path)
+        self.assertGreater(len(tiles), 1)
+        for dpr in (1, 1.25, 2):
+            for extent in (6, 12, 200):
+                images = []
+                for tiled in (False, True):
+                    from PySide6.QtGui import QColor, QPen
+                    scene = QGraphicsScene()
+                    if tiled:
+                        scene.addItem(FootprintLayer(path, tiles))
+                    else:
+                        item = scene.addPath(path, QPen(Qt.PenStyle.NoPen))
+                        item.setBrush(QColor(COLORS['Burn footprint']))
+                    image = QImage(int(600*dpr), int(600*dpr), QImage.Format.Format_ARGB32)
+                    image.setDevicePixelRatio(dpr)
+                    image.fill(Qt.GlobalColor.white)
+                    painter = QPainter(image)
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    scene.render(painter, QRectF(0, 0, 600, 600), QRectF(-1.003, -11.007, extent, extent))
+                    painter.end()
+                    images.append(np.frombuffer(image.bits(), dtype=np.uint8).copy().astype(int))
+                delta = np.abs(images[0]-images[1])
+                with self.subTest(dpr=dpr, extent=extent):
+                    # Clipped tile rasterization may differ by a few rounding
+                    # levels along true curves, but must not introduce seams.
+                    self.assertLessEqual(delta.max(), 4)
+                    self.assertLessEqual(np.count_nonzero(delta > 1) / delta.size, .001)
+
+    def test_tile_cache_eviction_and_pixel_alignment(self):
+        import numpy as np
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QImage, QPainter, QTransform
+        from shapely.geometry import Point
+        from tracecam.ui import TileImageCache, FootprintLayer, footprint_tiles
+        small = QImage(10, 10, QImage.Format.Format_ARGB32_Premultiplied)
+        cache = TileImageCache(800)
+        cache.put('a', small)
+        cache.put('b', small)
+        cache.get('a')
+        cache.put('c', small)
+        self.assertIsNone(cache.get('b'))
+        self.assertEqual(cache.bytes, 800)
+        cache.put('large', QImage(30, 30, small.format()))
+        self.assertEqual(cache.bytes, 800)
+
+        geometry = Point(0, 0).buffer(2, quad_segs=600)
+        path = painter_path(geometry)
+        layer = FootprintLayer(path, footprint_tiles(geometry, path))
+        for scale, offset in ((100, 300.25), (100, 304.25), (100, 304.5), (110, 300.25)):
+            images = []
+            for budget in (0, 64*1024*1024, 64*1024*1024):
+                layer.image_cache.budget = budget
+                image = QImage(600, 600, small.format())
+                image.fill(Qt.GlobalColor.white)
+                painter = QPainter(image)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setWorldTransform(QTransform(scale, 0, 0, scale, offset, offset))
+                for tile in layer.childItems():
+                    tile.paint(painter, None)
+                painter.end()
+                images.append(np.frombuffer(image.bits(), dtype=np.uint8).copy().astype(int))
+            self.assertLessEqual(np.abs(images[0]-images[1]).max(), 4)
+            self.assertTrue(np.array_equal(images[1], images[2]))
+        self.assertGreater(layer.image_cache.hits, 0)
+        self.assertGreater(layer.image_cache.misses, 0)
+        self.assertLessEqual(layer.image_cache.bytes, layer.image_cache.budget)
+
+    def test_adaptive_tiles_are_unequal_bounded_and_preserve_coverage(self):
+        from shapely.geometry import box, Point
+        from shapely.ops import unary_union
+        from tracecam.ui import footprint_tiles
+        holes = unary_union([Point(x, y).buffer(.2, quad_segs=128)
+                             for x in (1, 2, 3) for y in (1, 2, 3)])
+        geometry = box(0, 0, 10, 10).difference(holes)
+        before = geometry.wkb
+        tiles = footprint_tiles(geometry, painter_path(geometry))
+        self.assertGreater(len(set(round(core.width(), 5) for core, _ in tiles)), 1)
+        self.assertLessEqual(len(tiles), 256)
+        self.assertTrue(tiles.overview_tiles)
+        clips = [box(core.left(), -core.bottom(), core.right(), -core.top()) for core, _ in tiles]
+        self.assertLess(geometry.difference(unary_union(clips)).area, 1e-10)
+        self.assertEqual(before, geometry.wkb)
+        repeated = footprint_tiles(geometry, painter_path(geometry))
+        self.assertEqual([core for core, _ in tiles], [core for core, _ in repeated])
+
+    def test_tiled_layer_visibility_and_noninteractive_scene(self):
+        from tracecam.ui import FootprintLayer
+        result = prepare(ROOT / 'examples/gerber/PCB_Project-Top Layer.gbr', self.config, 'isolation')
+        self.window.completed(self.window.revision, result, '')
+        self.assertFalse(self.window.view.isInteractive())
+        layer = self.window.view.layers['Burn footprint']
+        self.assertIsInstance(layer, FootprintLayer)
+        self.assertGreater(len(layer.childItems()), 1)
+        self.window.checks['Burn footprint'].setChecked(False)
+        self.assertTrue(all(not tile.isVisible() for tile in layer.childItems()))
+        self.window.checks['Burn footprint'].setChecked(True)
+        self.assertTrue(all(tile.isVisible() for tile in layer.childItems()))
+
     def test_panning_at_fit_and_zoomed_out_without_scrollbars(self):
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest

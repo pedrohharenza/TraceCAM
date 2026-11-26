@@ -1,6 +1,7 @@
 """Desktop viewer; computation/export share the command-line workflow."""
 
 from dataclasses import asdict
+from collections import OrderedDict
 from datetime import datetime
 import json
 import math
@@ -8,10 +9,10 @@ from pathlib import Path
 import sys
 
 from PySide6.QtCore import QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, Signal, Slot
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPalette, QPen, QTransform
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGraphicsScene,
-    QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+    QGraphicsItem, QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QProgressBar, QPushButton,
     QScrollArea, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -88,10 +89,246 @@ def motion_paths(job):
     for move in job.moves:
         if previous is not None:
             path = exposure if isinstance(move, Expose) else travel
-            path.moveTo(round(previous.x, 4), -round(previous.y, 4))
+            if not isinstance(move, Expose) or not isinstance(previous, Expose):
+                path.moveTo(round(previous.x, 4), -round(previous.y, 4))
             path.lineTo(round(move.x, 4), -round(move.y, 4))
         previous = move
     return exposure, travel
+
+
+def _overview_footprint_tiles(geometry, path):
+    """Worker-side display geometry only; original geometry remains untouched.
+
+    Aim for ~2,048 vertices per spatial cell, capped at 256 cells. Padded
+    geometry allows pixel-aligned core clipping without antialiased seams.
+    """
+    if geometry.is_empty or path.elementCount() <= 2048:
+        return ()
+    count = min(16, math.ceil(math.sqrt(path.elementCount() / 2048)))
+    x0, y0, x1, y1 = geometry.bounds
+    dx, dy = (x1-x0)/count, (y1-y0)/count
+    padding = min(dx, dy) * .05
+    tiles = []
+    for row in range(count):
+        for col in range(count):
+            left, bottom = x0 + col*dx, y0 + row*dy
+            right, top = x0 + (col+1)*dx, y0 + (row+1)*dy
+            # Extra geometry is drawn only inside the pixel-aligned core.
+            geometry_part = geometry.intersection(box(left-padding, bottom-padding,
+                                                       right+padding, top+padding))
+            if not geometry_part.is_empty:
+                # Outer artwork edges also need room for their antialias fringe;
+                # only internal tile boundaries should be hard clipped.
+                clip_left = left-padding if col == 0 else left
+                clip_right = right+padding if col == count-1 else right
+                clip_bottom = bottom-padding if row == 0 else bottom
+                clip_top = top+padding if row == count-1 else top
+                tiles.append((QRectF(clip_left, -clip_top, clip_right-clip_left,
+                                     clip_top-clip_bottom), painter_path(geometry_part)))
+    return tuple(tiles)
+
+
+
+class FootprintTiles(tuple):
+    """Tile data with a common padding scale for safe whole-layer fallback."""
+    def __new__(cls, tiles, padding_scale, overview_tiles):
+        instance = super().__new__(cls, tiles)
+        instance.padding_scale = padding_scale
+        instance.overview_tiles = overview_tiles
+        return instance
+
+
+def footprint_tiles(geometry, path):
+    """Subdivide dense regions, retaining large cells in sparse regions.
+
+    Geometry is display-only. A largest-first quadtree targets 2,048 core
+    coordinates per leaf, with hard limits of 256 leaves and 8 subdivisions.
+    Common padding makes pixel clipping safe even with unequal neighboring
+    tile sizes, without letting one tiny leaf force whole-layer fallback.
+    """
+    import heapq
+    from shapely import get_num_coordinates
+    if geometry.is_empty or path.elementCount() <= 2048:
+        return ()
+    x0, y0, x1, y1 = geometry.bounds
+    padding_scale = min(x1-x0, y1-y0) / 32
+    padding = padding_scale * .05
+    serial = 0
+    pending = [(-get_num_coordinates(geometry), serial, 0, geometry.bounds, geometry, geometry)]
+    leaves = []
+    while pending:
+        negative_count, _, depth, bounds, core_geometry, padded_geometry = heapq.heappop(pending)
+        left, bottom, right, top = bounds
+        if (-negative_count <= 2048 or depth >= 8 or
+                min(right-left, top-bottom) <= .001 or len(leaves)+len(pending)+4 > 256):
+            clip_left = left-padding if left == x0 else left
+            clip_right = right+padding if right == x1 else right
+            clip_bottom = bottom-padding if bottom == y0 else bottom
+            clip_top = top+padding if top == y1 else top
+            leaves.append((QRectF(clip_left, -clip_top, clip_right-clip_left,
+                                 clip_top-clip_bottom), painter_path(padded_geometry)))
+            continue
+        mx, my = (left+right)/2, (bottom+top)/2
+        for bounds in ((left, bottom, mx, my), (mx, bottom, right, my),
+                       (left, my, mx, top), (mx, my, right, top)):
+            child = core_geometry.intersection(box(*bounds))
+            # Retain empty-core cells if nearby geometry needs to cross a
+            # pixel-rounded boundary. These cheap cells prevent tiny gaps.
+            a, b, c, d = bounds
+            padded = padded_geometry.intersection(box(a-padding, b-padding, c+padding, d+padding))
+            if padded.is_empty:
+                continue
+            serial += 1
+            heapq.heappush(pending, (-get_num_coordinates(child), serial, depth+1,
+                                    bounds, child, padded))
+    return FootprintTiles(leaves, padding_scale, _overview_footprint_tiles(geometry, path))
+
+
+class TileImageCache:
+    """Per-preview LRU; oversized tiles retain the vector rendering fallback."""
+    DEFAULT_BYTES = 64 * 1024 * 1024
+
+    def __init__(self, budget=None):
+        self.budget = self.DEFAULT_BYTES if budget is None else budget
+        self.entries = OrderedDict()
+        self.candidates = OrderedDict()
+        self.bytes = 0
+        self.hits = self.misses = 0
+
+    def get(self, key):
+        image = self.entries.get(key)
+        if image is not None:
+            self.entries.move_to_end(key)
+            self.hits += 1
+        else:
+            self.misses += 1
+        return image
+
+    def put(self, key, image):
+        size = image.sizeInBytes()
+        if size > self.budget:
+            return
+        previous = self.entries.pop(key, None)
+        if previous is not None:
+            self.bytes -= previous.sizeInBytes()
+        while self.entries and self.bytes + size > self.budget:
+            _, old = self.entries.popitem(last=False)
+            self.bytes -= old.sizeInBytes()
+        self.entries[key] = image
+        self.bytes += size
+
+    def should_store(self, key):
+        # One-off zoom resolutions stay vector-only. Admit on the second use
+        # so continuous zoom does not allocate images it immediately abandons.
+        if key in self.candidates:
+            self.candidates.pop(key)
+            return True
+        self.candidates[key] = None
+        if len(self.candidates) > 2048:
+            self.candidates.popitem(last=False)
+        return False
+
+
+class FootprintLayer(QGraphicsItem):
+    """One toggleable layer containing spatially culled, seam-free vector tiles."""
+    def __init__(self, path, tiles):
+        super().__init__()
+        self.path = path
+        self.tiles = tiles
+        self.image_cache = TileImageCache()
+        self.minimum_tile_size = getattr(tiles, "padding_scale",
+                                         min(min(core.width(), core.height()) for core, _ in tiles))
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        overview = getattr(tiles, 'overview_tiles', ())
+        self.overview_size = min((min(core.width(), core.height()) for core, _ in overview), default=0)
+        for core, tile_path in tiles:
+            FootprintTile(self, core, tile_path, 'adaptive')
+        for core, tile_path in overview:
+            FootprintTile(self, core, tile_path, 'overview')
+
+    def boundingRect(self):
+        return self.path.boundingRect()
+
+    def active_mode(self, painter):
+        pixels_per_mm = abs(painter.worldTransform().m11()) * painter.device().devicePixelRatioF()
+        if self.minimum_tile_size * pixels_per_mm >= 24:
+            return 'adaptive'
+        if self.overview_size * pixels_per_mm >= 24:
+            return 'overview'
+        return 'original'
+
+    def paint(self, painter, option, widget=None):
+        if self.active_mode(painter) == 'original':
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(COLORS['Burn footprint']))
+            painter.drawPath(self.path)
+
+
+class FootprintTile(QGraphicsItem):
+    def __init__(self, layer, core, path, mode):
+        super().__init__(layer)
+        self.layer, self.core, self.path = layer, core, path
+        self.mode = mode
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+
+    def boundingRect(self):
+        return self.path.boundingRect().united(self.core)
+
+    def draw_cached(self, painter, transform, dpr):
+        cache = self.layer.image_cache
+        # Only the axis-aligned view transform is cached. Exports and unusual
+        # transforms continue to draw the exact vectors.
+        if cache.budget <= 0 or transform.m12() or transform.m21() or not transform.isAffine():
+            return False
+        mapped = transform.mapRect(self.path.boundingRect())
+        x, y = math.floor(mapped.left()*dpr)-2, math.floor(mapped.top()*dpr)-2
+        width = math.ceil(mapped.right()*dpr)+2-x
+        height = math.ceil(mapped.bottom()*dpr)+2-y
+        # Bound each allocation, including temporary images on a cache miss.
+        if width <= 0 or height <= 0 or width*height*4 > min(cache.budget, 4*1024*1024):
+            return False
+        raster_transform = QTransform(transform.m11()*dpr, 0, 0, transform.m22()*dpr,
+                                      transform.dx()*dpr-x, transform.dy()*dpr-y)
+        key = (id(self), width, height, tuple(round(v, 8) for v in
+               (raster_transform.m11(), raster_transform.m22(),
+                raster_transform.dx(), raster_transform.dy())),
+               painter.renderHints(), COLORS['Burn footprint'])
+        image = cache.get(key)
+        if image is None:
+            if not cache.should_store(key):
+                return False
+            image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
+            if image.isNull():
+                return False
+            image.fill(Qt.GlobalColor.transparent)
+            raster = QPainter(image)
+            raster.setRenderHints(painter.renderHints())
+            raster.setWorldTransform(raster_transform)
+            raster.setPen(Qt.PenStyle.NoPen)
+            raster.setBrush(QColor(COLORS['Burn footprint']))
+            raster.drawPath(self.path)
+            raster.end()
+            cache.put(key, image)
+        painter.setWorldTransform(QTransform())
+        painter.drawImage(QRectF(x/dpr, y/dpr, width/dpr, height/dpr), image)
+        return True
+
+    def paint(self, painter, option, widget=None):
+        if self.layer.active_mode(painter) != self.mode:
+            return
+        transform = painter.worldTransform()
+        rect = transform.mapRect(self.core)
+        dpr = painter.device().devicePixelRatioF()
+        left, top, right, bottom = (round(v*dpr)/dpr for v in (rect.left(), rect.top(), rect.right(), rect.bottom()))
+        painter.save()
+        painter.setWorldTransform(QTransform())
+        painter.setClipRect(QRectF(left, top, right-left, bottom-top), Qt.ClipOperation.IntersectClip)
+        painter.setWorldTransform(transform)
+        if not self.draw_cached(painter, transform, dpr):
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(COLORS['Burn footprint']))
+            painter.drawPath(self.path)
+        painter.restore()
 
 
 def problem_regions(geometry):
@@ -118,6 +355,7 @@ def prepare(source, config, operation):
                   'Burn footprint': painter_path(plan.footprint), 'Problems': painter_path(plan.inaccessible)}
         layers['Exposure'], layers['Travel'] = motion_paths(plan.job)
         return dict(layers=layers, artifacts=isolation_artifacts(source, copper, plan, settings),
+                    footprint_tiles=footprint_tiles(plan.footprint, layers['Burn footprint']),
                     issues=list(plan.issues), regions=problem_regions(plan.inaccessible), ready=not plan.issues,
                     summary=f'{plan.contour_count} contour levels • {len(plan.paths)} loops • {len(plan.job.moves):,} movements')
     if not isinstance(config, dict) or set(config) != {'machine', 'calibration'}:
@@ -135,7 +373,9 @@ def prepare(source, config, operation):
     footprint = scale(scale(unary_union(segments), xfact=1/rx, yfact=1/ry, origin=(0, 0)).buffer(1),
                       xfact=rx, yfact=ry, origin=(0, 0))
     exposure, travel = motion_paths(job)
-    return dict(layers={'Exposure': exposure, 'Travel': travel, 'Burn footprint': painter_path(footprint)},
+    footprint_path = painter_path(footprint)
+    return dict(layers={'Exposure': exposure, 'Travel': travel, 'Burn footprint': footprint_path},
+                footprint_tiles=footprint_tiles(footprint, footprint_path),
                 artifacts={'calibration.gcode': gcode(job), 'calibration.svg': svg(job),
                            'settings.json': json.dumps({'machine': asdict(machine), 'calibration': asdict(settings)}, indent=2) + '\n'},
                 issues=[], regions=[], ready=True, samples=[(s.index, s.x, s.y) for s in job.samples],
@@ -169,6 +409,9 @@ class BoardView(QGraphicsView):
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setBackgroundBrush(QColor('#f7f9fc'))
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        # All geometry is display-only. Avoid expensive item shape hit-testing
+        # on mouse press; view-level pan/zoom and list navigation still work.
+        self.setInteractive(False)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
@@ -256,9 +499,13 @@ class BoardView(QGraphicsView):
             if name == 'Travel':
                 pen.setStyle(Qt.PenStyle.DashLine)
             filled = name in ('Copper', 'Burn footprint')
-            item = self.scene().addPath(result['layers'][name], QPen(Qt.PenStyle.NoPen) if filled else pen)
-            if filled:
-                item.setBrush(QColor(COLORS[name]))
+            if name == 'Burn footprint' and result.get('footprint_tiles'):
+                item = FootprintLayer(result['layers'][name], result['footprint_tiles'])
+                self.scene().addItem(item)
+            else:
+                item = self.scene().addPath(result['layers'][name], QPen(Qt.PenStyle.NoPen) if filled else pen)
+                if filled:
+                    item.setBrush(QColor(COLORS[name]))
             item.setVisible(visible.get(name, True))
             self.layers[name] = item
         for index, x, y in result.get('samples', []):
