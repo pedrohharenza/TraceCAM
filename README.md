@@ -4,7 +4,41 @@ TraceCAM is a planned Python application for generating G-code from PCB artwork 
 
 The intended manufacturing process uses a copper-clad board coated with solder mask ink, laser processing of that coating, and subsequent etching with ferric chloride. Gerber copper-layer files are the intended artwork input.
 
-The first command-line calibration generator is implemented. It exports GRBL 1.1 G-code, an SVG preview, and reproducible settings. Gerber import, PCB geometry processing, and a desktop interface remain planned. Physical calibration on the target machine is still required.
+The command-line calibration generator exports GRBL 1.1 G-code, an SVG preview, and reproducible settings. A first top-copper Gerber importer resolves copper geometry and exports an SVG preview. PCB laser path generation and a desktop interface remain planned. Physical calibration on the target machine is still required.
+
+## Preview a top copper Gerber
+
+Install the optional import dependencies into a virtual environment (Python 3.10+):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -e ".[gerber]"
+.\.venv\Scripts\python -m tracecam preview-gerber --input "examples/gerber/PCB_Project-Top Layer.gbr" --output output/top-copper-001 --origin 5 5 --work-area 100 100
+```
+
+Open `output/top-copper-001/copper.svg` in a browser. Brown is copper to preserve, white is empty space. The preview shows copper dimensions and coordinate ranges, with +X right and +Y up. It preserves orientation and does not mirror the input. These dimensions describe the copper extent, **not the board outline**.
+
+The example imports 100 pads, 140 straight track segments, and one filled region, with a copper extent of approximately 24 by 34 mm. Only the top layer is read. `--origin X Y` translates the lower-left copper extent to those millimeter coordinates; omitting it preserves the source coordinates, including negative values. Optional `--work-area WIDTH HEIGHT` rejects copper outside X=0..WIDTH, Y=0..HEIGHT. It does not clip artwork or define a manufacturing board boundary.
+
+The output directory must be new. `copper.svg` and `import.json` are published together; the report records the source SHA-256, original and placed bounds, translation, object count, copper area, and curve tolerance. The source file is unchanged. This command produces artwork geometry only; board bounds, ink-removal regions, laser compensation, and PCB G-code are the next milestone.
+
+The first supported subset is deliberately narrow:
+
+- Explicit X2 `FileFunction,Copper,L1,Top` metadata, positive file polarity, absolute leading-zero-omitted coordinates, and explicit mm or inch units (converted to mm).
+- Solid rectangular/circular pad flashes, straight tracks with circular apertures, and closed straight-sided regions including cut-ins. Dark and clear operations are composed in file order.
+- Metadata attributes are accepted. Arcs, aperture macros, aperture holes, rectangular-aperture tracks, step-and-repeat, and artwork transforms are rejected. Unsupported syntax and parser warnings cause an error rather than dropping artwork.
+
+Circles and round track ends are approximated with polygons with a maximum radial error of 0.001 mm. Region cut-ins are resolved with even/odd filling. This preview tolerance is not a manufacturing accuracy guarantee.
+
+Parser evaluation: [Gerbonara](https://gerbolyze.gitlab.io/gerbonara/) provides unit-aware pad, line, and region objects and reads this KiCad fixture successfully. Version 1.6.3 is pinned and is Apache-2.0 licensed. [Shapely](https://shapely.readthedocs.io/en/stable/) (BSD-3-Clause) provides geometry composition and polygon validation. The adapter lives in `tracecam/gerber.py`; the syntax gate limits the larger parser feature set to the tested subset. Calibration remains usable without these optional dependencies.
+
+Run all tests after installing the extra:
+
+```powershell
+.\.venv\Scripts\python run_tests.py
+```
+
+Small fixtures check known copper areas, clear regions, cut-ins, units, and placement. The real top-layer file is also a regression fixture. Compare the SVG with your PCB editor before relying on the imported artwork for manufacturing.
 
 ## Run the calibration generator
 
