@@ -1,0 +1,168 @@
+"""Validated configuration and controller-independent calibration movements."""
+
+from dataclasses import dataclass
+import math
+
+
+def number(name, value, minimum=0, *, positive=False):
+    if (type(value) not in (int, float) or not math.isfinite(value)
+            or value < minimum or (positive and value == minimum)):
+        raise ValueError(f"{name} must be a finite number {'greater than' if positive else '>='} {minimum}")
+
+
+@dataclass(frozen=True)
+class Machine:
+    controller: str
+    width: float
+    height: float
+    max_power: float
+    laser_mode: str
+    max_travel_x: float
+    max_travel_y: float
+    laser_spot_x: float
+    laser_spot_y: float
+
+    def __post_init__(self):
+        if self.controller != "grbl-1.1":
+            raise ValueError("controller must be grbl-1.1; other controllers are not supported")
+        if self.laser_mode not in ("M3", "M4"):
+            raise ValueError("laser_mode must be M3 or M4")
+        for name in ("width", "height", "max_power", "max_travel_x", "max_travel_y",
+                     "laser_spot_x", "laser_spot_y"):
+            number(name, getattr(self, name), positive=True)
+        if self.width > self.max_travel_x or self.height > self.max_travel_y:
+            raise ValueError("work area width/height must not exceed maximum X/Y travel")
+        if min(self.laser_spot_x, self.laser_spot_y) < 0.001:
+            raise ValueError("laser spot X/Y diameters must be at least 0.001 mm")
+
+
+@dataclass(frozen=True)
+class Calibration:
+    speeds: list[float]
+    powers: list[float]
+    origin_x: float
+    origin_y: float
+    square_size: float
+    gap: float
+    hatch_spacing: float
+    passes: int
+
+    def __post_init__(self):
+        for name in ("speeds", "powers"):
+            values = getattr(self, name)
+            if not isinstance(values, list) or not values:
+                raise ValueError(f"{name} must be a nonempty list")
+            for value in values:
+                number(name, value, positive=True)
+        for name in ("origin_x", "origin_y"):
+            number(name, getattr(self, name))
+        for name in ("square_size", "gap", "hatch_spacing"):
+            number(name, getattr(self, name), positive=True)
+        if self.hatch_spacing < 0.001 or self.hatch_spacing > self.square_size:
+            raise ValueError("hatch_spacing must be between 0.001 mm and square_size")
+        if self.gap < 0.001 or self.square_size < 0.001:
+            raise ValueError("gap and square_size must be at least 0.001 mm")
+        if type(self.passes) is not int or self.passes < 1:
+            raise ValueError("passes must be a positive integer")
+
+
+@dataclass(frozen=True)
+class Travel:
+    x: float
+    y: float
+
+
+@dataclass(frozen=True)
+class Expose:
+    x: float
+    y: float
+    feed: float
+    power: float
+
+
+@dataclass(frozen=True)
+class Sample:
+    index: int
+    x: float
+    y: float
+    feed: float
+    power: float
+
+
+@dataclass(frozen=True)
+class Job:
+    machine: Machine
+    calibration: Calibration
+    moves: tuple[Travel | Expose, ...]
+    samples: tuple[Sample, ...]
+
+
+def generate(machine: Machine, settings: Calibration) -> Job:
+    if max(settings.powers) > machine.max_power:
+        raise ValueError("sample power exceeds machine max_power")
+    size, gap = settings.square_size, settings.gap
+    right = settings.origin_x + len(settings.powers) * (size + 2 * gap) - gap
+    top = settings.origin_y + len(settings.speeds) * (size + 2 * gap) - gap
+    if right > machine.width or top > machine.height:
+        raise ValueError(f"pattern exceeds work area: requires X={right:g}, Y={top:g} mm")
+    ratio = size / settings.hatch_spacing
+    if not math.isfinite(ratio) or ratio > 100_000:
+        raise ValueError("too many hatch lines; increase hatch_spacing")
+    intervals = math.ceil(ratio)
+    count = len(settings.speeds) * len(settings.powers) * settings.passes * (intervals + 3) * 2
+    if count > 100_000:
+        raise ValueError("pattern exceeds 100000 movements; reduce samples/passes or increase spacing")
+    moves, samples = [], []
+    for row, feed in enumerate(settings.speeds):
+        for column, power in enumerate(settings.powers):
+            x = settings.origin_x + column * (size + 2 * gap)
+            y = settings.origin_y + row * (size + 2 * gap)
+            samples.append(Sample(len(samples) + 1, x, y, feed, power))
+            for _ in range(settings.passes):
+                # Distribute lines evenly, including both edges, without exceeding requested spacing.
+                for line in range(intervals + 1):
+                    yy = y + size * line / intervals
+                    start, end = (x, x + size) if line % 2 == 0 else (x + size, x)
+                    moves.extend((Travel(start, yy), Expose(end, yy, feed, power)))
+                moves.extend((Travel(x, y + size + gap), Expose(x + size, y + size + gap, feed, power)))
+                moves.extend((Travel(x + size + gap, y), Expose(x + size + gap, y + size, feed, power)))
+    job = Job(machine, settings, tuple(moves), tuple(samples))
+    validate_moves(job)
+    return job
+
+
+def validate_moves(job: Job):
+    if not job.moves or not isinstance(job.moves[0], Travel):
+        raise ValueError("job must start with a laser-off travel")
+    previous = None
+    for move in job.moves:
+        if not isinstance(move, (Travel, Expose)):
+            raise ValueError("unsupported movement")
+        for name, limit in (("x", job.machine.width), ("y", job.machine.height)):
+            value = getattr(move, name)
+            number(name, value)
+            if value > limit or round(value, 4) > limit:
+                raise ValueError(f"{name} movement exceeds work area")
+            if value > getattr(job.machine, f"max_travel_{name}"):
+                raise ValueError(f"{name} movement exceeds maximum travel")
+        point = (round(move.x, 4), round(move.y, 4))
+        if isinstance(move, Expose):
+            number("feed", move.feed, positive=True)
+            number("power", move.power, positive=True)
+            if round(move.feed, 4) <= 0 or round(move.power, 4) <= 0:
+                raise ValueError("feed or power is too small for export precision")
+            if move.power > job.machine.max_power or round(move.power, 4) > job.machine.max_power:
+                raise ValueError("movement power exceeds machine max_power")
+            if point == previous:
+                raise ValueError("exposure collapses to zero length at export precision")
+            # An axis-aligned ellipse swept along a segment is bounded by the
+            # segment endpoints expanded by the two radii. Use exported coordinates.
+            for endpoint in (previous, point):
+                for axis, limit, diameter in (
+                    (0, job.machine.width, job.machine.laser_spot_x),
+                    (1, job.machine.height, job.machine.laser_spot_y),
+                ):
+                    radius = diameter / 2
+                    if endpoint[axis] - radius < 0 or endpoint[axis] + radius > limit:
+                        raise ValueError("laser burn footprint exceeds work area; increase margins or reduce pattern")
+        previous = point

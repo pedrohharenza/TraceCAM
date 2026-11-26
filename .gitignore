@@ -1,4 +1,7 @@
 # Byte-compiled / optimized / DLL files
+# Generated calibration exports
+/output/
+
 __pycache__/
 *.py[codz]
 *$py.class

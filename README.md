@@ -1,21 +1,72 @@
 # TraceCAM
 
-TraceCAM is a planned Python application for generating G-code from PCB artwork to control a laser engraver. It is inspired by FlatCAM, with a focus on a simpler PCB laser workflow, predictable output, and stability.
+TraceCAM is a planned Python application for generating G-code from PCB artwork to control a laser engraver. It is inspired by FlatCAM and the ForOurGood YouTube channel, with a focus on a simpler PCB laser workflow, predictable output, and stability.
 
 The intended manufacturing process uses a copper-clad board coated with solder mask ink, laser processing of that coating, and subsequent etching with ferric chloride. Gerber copper-layer files are the intended artwork input.
 
-This repository currently contains project documentation only. The features below are a proposed implementation roadmap, not implemented capabilities.
+The first command-line calibration generator is implemented. It exports GRBL 1.1 G-code, an SVG preview, and reproducible settings. Gerber import, PCB geometry processing, and a desktop interface remain planned. Physical calibration on the target machine is still required.
+
+## Run the calibration generator
+
+Requires Python 3.10 or later; no runtime dependencies are needed. From the repository directory:
+
+```powershell
+python -m tracecam calibrate --config examples/calibration.json --output output/calibration-001
+```
+
+Copy and edit `examples/calibration.json` for your machine before running its generated G-code. The example values illustrate the format; they are not established processing settings. The controller must explicitly be `grbl-1.1`; other firmware is not yet supported. Select `M3` constant power or `M4` dynamic power explicitly through `laser_mode`.
+
+The GRBL profile requires laser mode `$32=1`, minimum spindle value `$31=0`, and maximum spindle value `$30` matching `max_power`. The generator does not change firmware settings or send commands to a machine. It emits millimeters, absolute positions, feed per minute, and G54 coordinates, and clears temporary G92 offsets. Set G54 zero at the lower-left of the configured usable area. `width` and `height` describe positive usable work coordinates, not machine-coordinate limits. Existing tool-length offsets must be cleared before use. No homing, Z movement, or return-to-origin move is generated.
+
+Configuration fields:
+
+| Field | Meaning |
+| --- | --- |
+| `machine.width`, `machine.height` | Usable work area in mm, starting at G54 X0 Y0. |
+| `machine.max_travel_x`, `machine.max_travel_y` | Maximum positive X/Y travel in mm from the same G54 origin. The usable width/height cannot exceed these limits. |
+| `machine.laser_spot_x`, `machine.laser_spot_y` | Full X/Y diameters of the elliptical burn spot in mm (not radii), aligned with the machine axes. |
+| `machine.max_power` | Maximum raw S value, matching GRBL `$30`. |
+| `calibration.speeds` | Row feed rates in mm/min. |
+| `calibration.powers` | Column powers in raw S units, not percentages. |
+| `origin_x`, `origin_y` | Lower-left placement of the pattern within the usable area, in mm. |
+| `square_size`, `gap` | Filled square size and separation in mm. Each sample has a horizontal line one gap above its square and a vertical line one gap to its right. |
+| `hatch_spacing` | Maximum distance between hatch centerlines in mm; spacing is adjusted downward to include both square edges. |
+| `passes` | Positive integer repetition count for each square and both test lines. |
+
+Each speed/power pair produces a filled square plus isolated horizontal and vertical lines, all using the same feed and power. Rows increase along +Y, columns along +X, with a pitch of `square_size + 2 * gap` in both directions to accommodate the test lines. Labels appear only in the preview. The example produces nine samples and 954 movements. The output directory must be new; successful export publishes these files together:
+
+- `calibration.gcode`: laser-off travel, explicit exposure feed/power, and laser-off completion.
+- `calibration.svg`: red exposure centerlines, orange estimated burn footprints, and dashed blue travel paths, with numbered sample settings. Open it in a browser. The unknown move from the machine's current position to the first point is not drawn.
+- `settings.json`: the complete settings needed to reproduce the job.
+
+The preview and G-code share movement data and four-decimal coordinate precision. The preview sweeps the configured ellipse along each exposure segment. Export validation checks that the entire estimated burn footprint stays inside the usable work area, including the start and end of each exposed line. These checks assume the configured G54 origin is correct; they do not configure firmware travel limits or verify the machine's current position.
+
+Set `laser_spot_x` and `laser_spot_y` from measured burn marks. The example uses illustrative diameters of 0.2 mm along X and 0.1 mm along Y. Horizontal lines help measure the Y diameter; vertical lines help measure the X diameter. The footprint is a geometric estimate: actual marks can vary with material, focus, speed, and power. Rotated ellipses are not yet supported.
+
+Hatch spacing remains explicit so you can test different overlaps; for the current horizontal hatching, compare spacing with `laser_spot_y`. The generator does not automatically compensate centerlines or change spacing based on spot size. Passes overlap in the preview. Exports are limited to 100,000 movements to reject excessively large patterns.
+
+Older configuration files need the four new required machine fields: `max_travel_x`, `max_travel_y`, `laser_spot_x`, and `laser_spot_y`. Add actual values for your setup before regenerating; existing exported files are not modified.
+
+Run automated checks with:
+
+```powershell
+python run_tests.py
+```
+
+The test runner colors passing results green, failures/errors red, and skipped/expected failures yellow using ANSI escape sequences. Set `NO_COLOR` to disable coloring. Standard unittest arguments are supported, for example `python run_tests.py discover -s tests -v -f`. The original `python -m unittest discover -s tests -v` command remains available without this color wrapper.
+
+The core lives in `tracecam/core.py`, renderers in `tracecam/export.py`, and the command-line/export workflow in `tracecam/cli.py`. Optional installation with `python -m pip install -e .` also provides the `tracecam` command.
 
 ## Begin with the manufacturing contract
 
-Before implementing Gerber import or a graphical interface, confirm what the laser does to the actual ink:
+The manufacturing process is established, with two distinct uses for laser processing:
 
-- **Ink removal:** the laser removes coating where copper should be etched away. Coating must remain over the desired traces and pads.
-- **Ink curing:** the laser cures coating over the copper that should remain. This process also requires a confirmed method of removing uncured ink before etching.
+- **Ink removal for circuit fabrication (confirmed):** the laser removes coating where copper should be etched away. Coating remains over the desired traces and pads to protect them during ferric chloride etching. This is the initial implementation focus.
+- **Ink curing for PCB overlay text:** laser curing is also possible and used to create PCB overlay text. Treat this as a separate artwork operation, with its own process settings, for a later implementation step.
 
-Do not assume that the ink supports both processes or that the laser wavelength can cure it. Record the actual material, laser, and experimentally verified workflow. Until confirmed, keep exposure polarity an unresolved project requirement.
+Record the actual ink, laser, and calibrated settings for each operation. Circuit fabrication uses the confirmed ink-removal process; its exposure polarity is established.
 
-Define a bounded board area and a resolved copper image. For an ink-removal workflow, the target exposed area is `board area minus copper to keep`. For a curing workflow, the target is the copper to keep, clipped to the board area. These are target regions; generating laser centerlines also requires accounting for the measured laser mark width.
+Define a bounded board area and a resolved copper image. For circuit fabrication, the target exposed area is `board area minus copper to keep`. For overlay text curing, the target is the text artwork, clipped to the board area. These are target regions; generating laser centerlines also requires accounting for the measured laser mark width.
 
 Gerber dark/clear operations must first be resolved into the copper image. They are separate from the choice of manufacturing exposure polarity. Use the [official Ucamco Gerber specification](https://www.ucamco.com/en/guest/downloads) as the format reference.
 
@@ -23,7 +74,7 @@ Record these inputs before the first machine export:
 
 - Controller model, firmware version, supported G-code dialect, and laser power range.
 - Laser model, wavelength, focus arrangement, and measured effective mark width.
-- Ink product and whether the process removes or cures it.
+- Ink product and operation: circuit ink removal or overlay text curing.
 - Work area, board dimensions, work origin, axis orientation, and required mirroring.
 - Experimentally established feed rate, power, pass count, and hatch spacing.
 
@@ -39,14 +90,14 @@ Success means one reproducible calibration job, a preview matching the exported 
 
 | Step | Deliverable | Completion criterion |
 | --- | --- | --- |
-| 1. Process and machine profile | Document the manufacturing contract above and a small calibration pattern specification. | Exposure polarity and controller behavior are confirmed; unknown settings are explicit. |
+| 1. Process and machine profile | Document the confirmed ink-removal workflow, machine details, and a small calibration pattern specification. | The profile uses ink-removal polarity; controller behavior is confirmed and unknown settings are explicit. |
 | 2. Minimal Python core | Add project packaging, a command-line entry point, validated settings, and explicit travel/exposure movement types. Use millimeters internally. | A synthetic pattern produces deterministic movements without hardware access. |
 | 3. Calibration export | Add a postprocessor for one controller, preview output, and the calibration generator. | Output has explicit units, positioning, feed and power; travel and job completion leave the laser off. Complete a manual calibration trial. |
 | 4. Synthetic PCB geometry | Define a rectangular board with two pads and a connecting trace directly in code. Resolve the exposure region and generate clipped hatch paths. | Preview shows the intended copper and exposure areas; gaps, boundaries, and mark width are checked. |
 | 5. One Gerber copper layer | Evaluate an existing parser against representative files and its license. Implement a clearly documented supported subset first. | Known fixtures match expected dimensions and geometry; unsupported constructs fail clearly. |
 | 6. First real board | Combine Gerber import, explicit board bounds, exposure planning, preview, and export. | One small single-sided board can be reproduced with saved settings and verified orientation. |
 | 7. Desktop interface | Add file loading, layered preview, settings, validation feedback, and export around the existing core. | The interface and command line generate equivalent output for the same job. |
-| 8. Incremental improvements | Add saved projects, additional controllers, path ordering, isolation strategies, and more complete Gerber coverage as separate tasks. | Every addition has a representative regression case and a measurable benefit. |
+| 8. Incremental improvements | Add saved projects, overlay text curing, additional controllers, path ordering, isolation strategies, and more complete Gerber coverage as separate tasks. | Every addition has a representative regression case and a measurable benefit. |
 
 Keep direct USB/serial control, double-sided registration, drilling, panelization, and broad FlatCAM feature parity outside the first version. Initially, export files for use with the machine's existing sender.
 
@@ -85,4 +136,4 @@ Controller commands must follow the confirmed firmware. For example, GRBL docume
 
 ## First implementation task
 
-After confirming the process and machine details, implement **one command that exports a calibration pattern and its preview from explicit settings**. This is a small, reviewable foundation that validates the most important unknowns before investing in Gerber support or a desktop interface.
+Using the confirmed ink-removal process and after documenting the machine details, implement **one command that exports a calibration pattern and its preview from explicit settings**. This is a small, reviewable foundation that validates machine output and process settings before investing in Gerber support or a desktop interface.
