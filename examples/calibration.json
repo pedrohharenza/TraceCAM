@@ -1,0 +1,23 @@
+{
+  "machine": {
+    "controller": "grbl-1.1",
+    "width": 220,
+    "height": 220,
+    "max_power": 1000,
+    "laser_mode": "M4",
+    "max_travel_x": 220,
+    "max_travel_y": 220,
+    "laser_spot_x": 0.2,
+    "laser_spot_y": 0.1
+  },
+  "calibration": {
+    "speeds": [300, 600, 900],
+    "powers": [100, 200, 300],
+    "origin_x": 10,
+    "origin_y": 10,
+    "square_size": 5,
+    "gap": 3,
+    "hatch_spacing": 0.1,
+    "passes": 1
+  }
+}
