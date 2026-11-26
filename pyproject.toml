@@ -9,6 +9,9 @@ description = "PCB laser ink-removal calibration and G-code generation"
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+gerber = ["gerbonara==1.6.3", "shapely>=2.1,<3"]
+
 [project.scripts]
 tracecam = "tracecam.cli:main"
 
