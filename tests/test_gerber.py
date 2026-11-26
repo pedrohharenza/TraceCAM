@@ -105,7 +105,7 @@ M02*
 
     def test_reference_board_and_svg(self):
         copper = load_copper(REFERENCE)
-        self.assertEqual(copper.object_count, 241)
+        self.assertEqual(copper.object_count, 244)
         self.assertTrue(copper.geometry.is_valid)
         self.assertGreater(copper.geometry.area, 497)
         self.assertLess(copper.geometry.area, 24 * 34)

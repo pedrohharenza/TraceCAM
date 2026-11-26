@@ -10,9 +10,9 @@ def fmt(value):
 def gcode(job: Job) -> str:
     validate_moves(job)
     lines = [
-        "; TraceCAM calibration - coordinates in mm; feed in mm/min; power in raw S units",
+        f"; TraceCAM {job.title} - coordinates in mm; feed in mm/min; power in raw S units",
         "; Requires GRBL 1.1, $32=1, $31=0 and $30 matching max_power",
-        f"; max_power={fmt(job.machine.max_power)}; passes={job.calibration.passes}",
+        f"; max_power={fmt(job.machine.max_power)}; passes={job.passes}",
         f"; maximum travel X={fmt(job.machine.max_travel_x)} Y={fmt(job.machine.max_travel_y)} mm",
         f"; elliptical spot diameters X={fmt(job.machine.laser_spot_x)} Y={fmt(job.machine.laser_spot_y)} mm",
         "; Set G54 work zero at the lower-left of the configured usable area.",

@@ -83,8 +83,21 @@ def main(argv=None):
                          help='place lower-left copper extent at X Y in mm; default preserves source coordinates')
     preview.add_argument('--work-area', nargs=2, type=float, metavar=('WIDTH', 'HEIGHT'),
                          help='validate placed copper within a positive work area in mm')
+    isolation = commands.add_parser('isolate', help='generate outline isolation paths from a top copper Gerber')
+    isolation.add_argument('--input', required=True, type=Path)
+    isolation.add_argument('--config', required=True, type=Path)
+    isolation.add_argument('--output', required=True, type=Path, help='new output directory')
     args = parser.parse_args(argv)
     try:
+        if args.command == 'isolate':
+            plan = export_isolation(args.input, args.config, args.output)
+            if plan.issues:
+                print(f'Isolation blocked: preview and report exported to {args.output}; no G-code written.')
+                for issue in plan.issues:
+                    print(f'  {issue}')
+                return 2
+            print(f'Exported {len(plan.paths)} isolation loops and {len(plan.job.moves)} movements to {args.output}')
+            return 0
         if args.command == 'preview-gerber':
             copper = export_copper(args.input, args.output, origin=args.origin, work_area=args.work_area)
             print(f'Imported {copper.object_count} objects; copper preview exported to {args.output}')
@@ -94,3 +107,37 @@ def main(argv=None):
         parser.exit(2, f"tracecam: {error}\n")
     print(f"Exported {len(job.samples)} samples and {len(job.moves)} movements to {args.output}")
     return 0
+
+
+def export_isolation(source, config_path, output):
+    try:
+        from .gerber import load_copper
+        from .isolation import Isolation, generate_isolation, preview
+    except ImportError as error:
+        raise ValueError('Isolation requires installation: python -m pip install -e ".[gerber]"') from error
+    config = json.loads(Path(config_path).read_text(encoding='utf-8'))
+    if not isinstance(config, dict) or set(config) != {'machine', 'isolation'}:
+        raise ValueError('config must contain exactly machine and isolation objects')
+    if isinstance(config['isolation'], dict) and {'isolation_width', 'overlap'} & config['isolation'].keys():
+        raise ValueError('replace isolation_width/overlap with contour_count (integer) and contour_offset (mm); passes repeats each outline in place')
+    try:
+        machine = Machine(**config['machine'])
+        settings = Isolation(**config['isolation'])
+    except TypeError as error:
+        raise ValueError(f'invalid configuration fields: {error}') from error
+    copper = load_copper(source, origin=(settings.origin_x, settings.origin_y),
+                         work_area=(machine.width, machine.height))
+    plan = generate_isolation(copper, machine, settings)
+    report = {'source': Path(source).name, 'source_sha256': copper.source_hash,
+              'source_bounds': copper.source_bounds, 'translation': copper.translation,
+              'units': 'mm', 'mirrored': False, 'gcode_exported': not plan.issues,
+              'issues': plan.issues, 'contours': plan.contour_count,
+              'contour_offset_mm': settings.contour_offset, 'passes': settings.passes, 'loops': len(plan.paths),
+              'movements': len(plan.job.moves), 'inaccessible_boundary_mm': plan.inaccessible.length,
+              'note': 'Unused copper remains. Contour offset is physical mm; loops can merge or disappear in tight spaces.'}
+    artifacts = {'isolation.svg': preview(plan), 'report.json': json.dumps(report, indent=2) + '\n',
+                 'settings.json': json.dumps({'machine': asdict(machine), 'isolation': asdict(settings)}, indent=2) + '\n'}
+    if not plan.issues:
+        artifacts['isolation.gcode'] = gcode(plan.job)
+    publish_artifacts(artifacts, output)
+    return plan
