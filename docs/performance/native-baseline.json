@@ -1,0 +1,362 @@
+{
+  "environment": {
+    "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+    "os": "Windows-11-10.0.26200-SP0",
+    "qt": "6.12.0",
+    "backend": "windows",
+    "samples": 12,
+    "viewport": [
+      998,
+      698
+    ],
+    "device_pixel_ratio": 1.25
+  },
+  "config": {
+    "machine": {
+      "controller": "grbl-1.1",
+      "width": 220,
+      "height": 220,
+      "max_power": 1000,
+      "laser_mode": "M4",
+      "max_travel_x": 220,
+      "max_travel_y": 220,
+      "laser_spot_x": 0.02,
+      "laser_spot_y": 0.01
+    },
+    "isolation": {
+      "board_x": 4,
+      "board_y": 4,
+      "board_width": 26,
+      "board_height": 36,
+      "origin_x": 5,
+      "origin_y": 5,
+      "feed": 600,
+      "power": 200,
+      "contour_count": 5,
+      "contour_offset": 0.01,
+      "passes": 1
+    }
+  },
+  "stages_ms": {
+    "import": 216.69830000246293,
+    "isolation_geometry": 2436.3740000007965,
+    "path_Board": 0.11360000280546956,
+    "path_Copper": 3.902399999788031,
+    "path_Burn footprint": 49.92900000070222,
+    "path_Problems": 0.08910000178730115,
+    "motion_paths": 127.85570000050939,
+    "export_serialization": 368.186899999273,
+    "scene_setup": 40.53410000051372
+  },
+  "layers": {
+    "Board": {
+      "path_elements": 5
+    },
+    "Copper": {
+      "path_elements": 4213
+    },
+    "Burn footprint": {
+      "path_elements": 118203
+    },
+    "Problems": {
+      "path_elements": 33
+    },
+    "Exposure": {
+      "path_elements": 177970
+    },
+    "Travel": {
+      "path_elements": 1186
+    }
+  },
+  "frames": {
+    "1x/grid_only": {
+      "samples": 12,
+      "median_ms": 1.2635000020964071,
+      "p95_ms": 1.8980999993800651,
+      "max_ms": 1.8980999993800651
+    },
+    "1x/Board": {
+      "samples": 12,
+      "median_ms": 1.1846000015793834,
+      "p95_ms": 1.7589999988558702,
+      "max_ms": 1.7589999988558702
+    },
+    "1x/Copper": {
+      "samples": 12,
+      "median_ms": 6.35350000084145,
+      "p95_ms": 7.327899998927023,
+      "max_ms": 7.327899998927023
+    },
+    "1x/Burn footprint": {
+      "samples": 12,
+      "median_ms": 172.70079999798327,
+      "p95_ms": 205.54660000198055,
+      "max_ms": 205.54660000198055
+    },
+    "1x/Problems": {
+      "samples": 12,
+      "median_ms": 0.9427999993931735,
+      "p95_ms": 1.4938999993319158,
+      "max_ms": 1.4938999993319158
+    },
+    "1x/Exposure": {
+      "samples": 12,
+      "median_ms": 12.86325000000943,
+      "p95_ms": 14.985499998147134,
+      "max_ms": 14.985499998147134
+    },
+    "1x/Travel": {
+      "samples": 12,
+      "median_ms": 2.6077499987877673,
+      "p95_ms": 4.109900000912603,
+      "max_ms": 4.109900000912603
+    },
+    "1x/default": {
+      "samples": 12,
+      "median_ms": 188.0138500000612,
+      "p95_ms": 193.7768000025244,
+      "max_ms": 193.7768000025244
+    },
+    "1x/all": {
+      "samples": 12,
+      "median_ms": 189.97775000025285,
+      "p95_ms": 216.9616000028327,
+      "max_ms": 216.9616000028327
+    },
+    "8x/grid_only": {
+      "samples": 12,
+      "median_ms": 0.5603499994322192,
+      "p95_ms": 1.3901000020268839,
+      "max_ms": 1.3901000020268839
+    },
+    "8x/Board": {
+      "samples": 12,
+      "median_ms": 0.6441000023187371,
+      "p95_ms": 1.1382999982743058,
+      "max_ms": 1.1382999982743058
+    },
+    "8x/Copper": {
+      "samples": 12,
+      "median_ms": 1.681200001257821,
+      "p95_ms": 2.28870000137249,
+      "max_ms": 2.28870000137249
+    },
+    "8x/Burn footprint": {
+      "samples": 12,
+      "median_ms": 11.157200000525336,
+      "p95_ms": 12.138900001446018,
+      "max_ms": 12.138900001446018
+    },
+    "8x/Problems": {
+      "samples": 12,
+      "median_ms": 0.8701499991730088,
+      "p95_ms": 1.2765999999828637,
+      "max_ms": 1.2765999999828637
+    },
+    "8x/Exposure": {
+      "samples": 12,
+      "median_ms": 3.7494499993044883,
+      "p95_ms": 4.3390000028011855,
+      "max_ms": 4.3390000028011855
+    },
+    "8x/Travel": {
+      "samples": 12,
+      "median_ms": 2.147049999621231,
+      "p95_ms": 3.7055000029795337,
+      "max_ms": 3.7055000029795337
+    },
+    "8x/default": {
+      "samples": 12,
+      "median_ms": 15.10729999972682,
+      "p95_ms": 17.008099999657134,
+      "max_ms": 17.008099999657134
+    },
+    "8x/all": {
+      "samples": 12,
+      "median_ms": 16.964550000921008,
+      "p95_ms": 21.866500002943212,
+      "max_ms": 21.866500002943212
+    }
+  },
+  "interactions": {
+    "default": {
+      "press_ms": 52.27359999844339,
+      "hover": {
+        "samples": 12,
+        "median_ms": 0.030399998649954796,
+        "p95_ms": 0.75970000034431,
+        "max_ms": 0.75970000034431
+      },
+      "drag": {
+        "samples": 12,
+        "median_ms": 192.64744999964023,
+        "p95_ms": 229.79879999911645,
+        "max_ms": 229.79879999911645
+      },
+      "paint": {
+        "samples": 12,
+        "median_ms": 191.71430000096734,
+        "p95_ms": 228.23129999960656,
+        "max_ms": 228.23129999960656
+      }
+    },
+    "scene_interaction_disabled": {
+      "press_ms": 0.020200001017656177,
+      "hover": {
+        "samples": 12,
+        "median_ms": 0.008850000085658394,
+        "p95_ms": 1.1171999976795632,
+        "max_ms": 1.1171999976795632
+      },
+      "drag": {
+        "samples": 12,
+        "median_ms": 193.65655000001425,
+        "p95_ms": 199.32079999853158,
+        "max_ms": 199.32079999853158
+      },
+      "paint": {
+        "samples": 12,
+        "median_ms": 192.41024999973888,
+        "p95_ms": 198.3040000013716,
+        "max_ms": 198.3040000013716
+      }
+    },
+    "device_cache": {
+      "press_ms": 50.837099999625934,
+      "hover": {
+        "samples": 12,
+        "median_ms": 0.008949999028118327,
+        "p95_ms": 0.09689999933470972,
+        "max_ms": 0.09689999933470972
+      },
+      "drag": {
+        "samples": 12,
+        "median_ms": 3.2114500008901814,
+        "p95_ms": 6.18419999955222,
+        "max_ms": 6.18419999955222
+      },
+      "paint": {
+        "samples": 12,
+        "median_ms": 2.342649999263813,
+        "p95_ms": 4.458300001715543,
+        "max_ms": 4.458300001715543
+      }
+    }
+  },
+  "experiments": {
+    "baseline_changing_zoom": {
+      "samples": 12,
+      "median_ms": 190.95580000066548,
+      "p95_ms": 199.30369999929098,
+      "max_ms": 199.30369999929098
+    },
+    "without_footprint": {
+      "samples": 12,
+      "median_ms": 18.45789999970293,
+      "p95_ms": 19.463900000118883,
+      "max_ms": 19.463900000118883
+    },
+    "without_footprint_changing_zoom": {
+      "samples": 12,
+      "median_ms": 19.657749999169027,
+      "p95_ms": 21.08310000039637,
+      "max_ms": 21.08310000039637
+    },
+    "no_antialiasing": {
+      "samples": 12,
+      "median_ms": 22.52684999984922,
+      "p95_ms": 48.97470000287285,
+      "max_ms": 48.97470000287285
+    },
+    "device_cache_warm_static": {
+      "samples": 12,
+      "median_ms": 2.286800001456868,
+      "p95_ms": 3.48620000295341,
+      "max_ms": 3.48620000295341
+    },
+    "device_cache_changing_zoom": {
+      "samples": 12,
+      "median_ms": 196.9374999989668,
+      "p95_ms": 203.10789999712142,
+      "max_ms": 203.10789999712142
+    },
+    "connected_exposure_only": {
+      "samples": 12,
+      "median_ms": 10.468299999047304,
+      "p95_ms": 12.14089999848511,
+      "max_ms": 12.14089999848511
+    },
+    "connected_default": {
+      "samples": 12,
+      "median_ms": 185.7263999991119,
+      "p95_ms": 186.73579999813228,
+      "max_ms": 186.73579999813228
+    },
+    "tiles_4_setup_ms": 335.8884000008402,
+    "tiles_4_default": {
+      "samples": 12,
+      "median_ms": 36.60340000169526,
+      "p95_ms": 38.80520000166143,
+      "max_ms": 38.80520000166143
+    },
+    "tiles_4_changing_zoom": {
+      "samples": 12,
+      "median_ms": 36.99620000043069,
+      "p95_ms": 45.42769999898155,
+      "max_ms": 45.42769999898155
+    },
+    "tiles_4_closeup": {
+      "samples": 12,
+      "median_ms": 8.59255000250414,
+      "p95_ms": 10.916999999608379,
+      "max_ms": 10.916999999608379
+    },
+    "tiles_8_setup_ms": 500.69559999974445,
+    "tiles_8_default": {
+      "samples": 12,
+      "median_ms": 27.4551500006055,
+      "p95_ms": 28.9879000010842,
+      "max_ms": 28.9879000010842
+    },
+    "tiles_8_changing_zoom": {
+      "samples": 12,
+      "median_ms": 27.87759999955597,
+      "p95_ms": 29.552899999544024,
+      "max_ms": 29.552899999544024
+    },
+    "tiles_8_closeup": {
+      "samples": 12,
+      "median_ms": 7.392299999992247,
+      "p95_ms": 8.362799999304116,
+      "max_ms": 8.362799999304116
+    }
+  },
+  "memory": {
+    "startup": {
+      "working_set_mb": 79.0859375,
+      "peak_working_set_mb": 79.0859375
+    },
+    "after_geometry": {
+      "working_set_mb": 108.72265625,
+      "peak_working_set_mb": 152.5703125
+    },
+    "after_paths": {
+      "working_set_mb": 133.14453125,
+      "peak_working_set_mb": 152.5703125
+    },
+    "after_benchmark": {
+      "working_set_mb": 168.078125,
+      "peak_working_set_mb": 194.1796875
+    }
+  },
+  "source_sha256": "f28ed75090ac0d4bf40d0a1e0256cd1630d4b7498b5c2a9ea5bfc9f080dcbe8b",
+  "job": {
+    "movements": 89579,
+    "loops": 594,
+    "issues": [
+      "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+    ],
+    "contours": 5
+  },
+  "artifact_bytes": 8443624
+}

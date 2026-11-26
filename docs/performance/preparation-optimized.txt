@@ -1,0 +1,53 @@
+         4739780 function calls (4736978 primitive calls) in 4.603 seconds
+
+   Ordered by: cumulative time
+   List reduced from 301 to 45 due to restriction <45>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    4.751    4.751 ui.py:190(prepare)
+        1    0.002    0.002    3.293    3.293 cli.py:143(build_isolation)
+        1    0.069    0.069    3.011    3.011 isolation.py:60(generate_isolation)
+8706/8553    0.009    0.000    2.333    0.000 decorators.py:182(wrapper)
+        1    0.330    0.330    0.692    0.692 core.py:148(validate_moves)
+      153    0.001    0.000    0.680    0.004 base.py:473(buffer)
+      153    0.677    0.004    0.678    0.004 constructive.py:136(buffer)
+        5    0.000    0.000    0.671    0.134 base.py:624(simplify)
+        5    0.671    0.134    0.671    0.134 {simplify_preserve_topology_scalar}
+        1    0.002    0.002    0.657    0.657 ui.py:98(footprint_tiles)
+       64    0.000    0.000    0.497    0.008 base.py:698(intersection)
+       64    0.497    0.008    0.497    0.008 {intersection_scalar}
+        1    0.003    0.003    0.494    0.494 cli.py:153(isolation_artifacts)
+        1    0.135    0.135    0.490    0.490 isolation.py:157(preview)
+      594    0.000    0.000    0.429    0.001 base.py:346(distance)
+      594    0.428    0.001    0.428    0.001 {distance_scalar}
+   985959    0.301    0.000    0.301    0.000 {built-in method builtins.round}
+       68    0.001    0.000    0.286    0.004 ui.py:54(painter_path)
+   788/68    0.010    0.000    0.285    0.004 ui.py:69(add)
+        1    0.002    0.002    0.280    0.280 gerber.py:127(load_copper)
+   480637    0.181    0.000    0.247    0.000 coords.py:43(__iter__)
+     3173    0.064    0.000    0.243    0.000 ui.py:59(ring)
+        4    0.000    0.000    0.211    0.053 ops.py:117(unary_union)
+        4    0.210    0.053    0.210    0.053 set_operations.py:456(union_all)
+   1634/8    0.019    0.000    0.175    0.022 {method 'join' of 'str' objects}
+        1    0.068    0.068    0.174    0.174 ui.py:85(motion_paths)
+    183/4    0.002    0.000    0.172    0.043 isolation.py:146(geometry_svg)
+      182    0.001    0.000    0.171    0.001 isolation.py:154(<genexpr>)
+     1616    0.002    0.000    0.164    0.000 isolation.py:151(<genexpr>)
+      244    0.000    0.000    0.153    0.001 base.py:744(union)
+      244    0.153    0.001    0.153    0.001 {union_scalar}
+   357144    0.101    0.000    0.130    0.000 core.py:7(number)
+      596    0.011    0.000    0.111    0.000 {method 'extend' of 'list' objects}
+    89579    0.030    0.000    0.099    0.000 isolation.py:116(<genexpr>)
+      737    0.016    0.000    0.078    0.000 linestring.py:45(__new__)
+   476265    0.065    0.000    0.065    0.000 {method 'tolist' of 'numpy.ndarray' objects}
+   348900    0.063    0.000    0.063    0.000 {method 'lineTo' of 'PySide6.QtGui.QPainterPath' objects}
+   659299    0.059    0.000    0.059    0.000 {built-in method builtins.isinstance}
+      244    0.002    0.000    0.052    0.000 gerber.py:98(_shape)
+        1    0.000    0.000    0.050    0.050 rs274x.py:254(from_string)
+        1    0.005    0.005    0.050    0.050 rs274x.py:692(parse)
+   360481    0.047    0.000    0.047    0.000 {built-in method builtins.getattr}
+    89865    0.032    0.000    0.039    0.000 linestring.py:68(_coords)
+      598    0.002    0.000    0.034    0.000 affinity.py:169(scale)
+     5225    0.007    0.000    0.034    0.000 base.py:216(coords)
+
+

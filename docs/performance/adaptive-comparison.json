@@ -1,0 +1,190 @@
+{
+  "qt": "6.12.0",
+  "backend": "windows",
+  "config": {
+    "machine": {
+      "controller": "grbl-1.1",
+      "width": 220,
+      "height": 220,
+      "max_power": 1000,
+      "laser_mode": "M4",
+      "max_travel_x": 220,
+      "max_travel_y": 220,
+      "laser_spot_x": 0.02,
+      "laser_spot_y": 0.01
+    },
+    "isolation": {
+      "board_x": 4,
+      "board_y": 4,
+      "board_width": 26,
+      "board_height": 36,
+      "origin_x": 5,
+      "origin_y": 5,
+      "feed": 600,
+      "power": 200,
+      "contour_count": 5,
+      "contour_offset": 0.01,
+      "passes": 1
+    }
+  },
+  "source_sha256": "f28ed75090ac0d4bf40d0a1e0256cd1630d4b7498b5c2a9ea5bfc9f080dcbe8b",
+  "cases": {
+    "reference": {
+      "elements": 118203,
+      "bounds": [
+        4.9358,
+        4.9479,
+        29.063200000000002,
+        39.051100000000005
+      ],
+      "uniform": {
+        "prepare_ms": 566.4567999992869,
+        "tiles": 64,
+        "overview_tiles": 0,
+        "tile_elements": 138218,
+        "max_tile_elements": 6721,
+        "tile_widths_mm": [
+          3.0159,
+          3.1667
+        ],
+        "frames": {
+          "1": {
+            "samples": 12,
+            "median_ms": 29.587950000859564,
+            "p95_ms": 30.15180000147666,
+            "max_ms": 30.15180000147666,
+            "tile_mode": "adaptive"
+          },
+          "8": {
+            "samples": 12,
+            "median_ms": 6.882900001073722,
+            "p95_ms": 8.157000000210246,
+            "max_ms": 8.157000000210246,
+            "tile_mode": "adaptive"
+          }
+        },
+        "memory": {
+          "working_set_mb": 199.86328125,
+          "peak_working_set_mb": 359.41796875
+        }
+      },
+      "adaptive": {
+        "prepare_ms": 1386.6482999983418,
+        "tiles": 170,
+        "overview_tiles": 64,
+        "tile_elements": 131162,
+        "max_tile_elements": 2093,
+        "tile_widths_mm": [
+          0.754,
+          1.508,
+          1.5457,
+          3.0159,
+          3.0536,
+          6.0695
+        ],
+        "frames": {
+          "1": {
+            "samples": 12,
+            "median_ms": 31.02424999815412,
+            "p95_ms": 32.41200000047684,
+            "max_ms": 32.41200000047684,
+            "tile_mode": "overview"
+          },
+          "8": {
+            "samples": 12,
+            "median_ms": 5.96630000109144,
+            "p95_ms": 8.016899999347515,
+            "max_ms": 8.016899999347515,
+            "tile_mode": "adaptive"
+          }
+        },
+        "memory": {
+          "working_set_mb": 208.09765625,
+          "peak_working_set_mb": 359.41796875
+        }
+      }
+    },
+    "clustered-nine-copies": {
+      "elements": 1058117,
+      "bounds": [
+        1.23395,
+        1.236975,
+        91.0,
+        91.0
+      ],
+      "uniform": {
+        "prepare_ms": 4304.977900002996,
+        "tiles": 25,
+        "overview_tiles": 0,
+        "tile_elements": 1268715,
+        "max_tile_elements": 98102,
+        "tile_widths_mm": [
+          5.6104,
+          5.8909
+        ],
+        "frames": {
+          "1": {
+            "samples": 12,
+            "median_ms": 80.23055000012391,
+            "p95_ms": 85.20119999957387,
+            "max_ms": 85.20119999957387,
+            "tile_mode": "adaptive"
+          },
+          "8": {
+            "samples": 12,
+            "median_ms": 297.6749000008567,
+            "p95_ms": 319.11960000070394,
+            "max_ms": 319.11960000070394,
+            "tile_mode": "adaptive"
+          }
+        },
+        "memory": {
+          "working_set_mb": 289.5703125,
+          "peak_working_set_mb": 359.41796875
+        }
+      },
+      "adaptive": {
+        "prepare_ms": 14162.909999999101,
+        "tiles": 256,
+        "overview_tiles": 25,
+        "tile_elements": 1590574,
+        "max_tile_elements": 13003,
+        "tile_widths_mm": [
+          0.7013,
+          1.4026,
+          1.5428,
+          2.8052,
+          2.9454,
+          5.6104,
+          5.7506,
+          45.0233
+        ],
+        "frames": {
+          "1": {
+            "samples": 12,
+            "median_ms": 51.044600000750506,
+            "p95_ms": 54.913300002226606,
+            "max_ms": 54.913300002226606,
+            "tile_mode": "adaptive"
+          },
+          "8": {
+            "samples": 12,
+            "median_ms": 58.43060000006517,
+            "p95_ms": 60.51909999951022,
+            "max_ms": 60.51909999951022,
+            "tile_mode": "adaptive"
+          }
+        },
+        "memory": {
+          "working_set_mb": 383.01171875,
+          "peak_working_set_mb": 459.6484375
+        }
+      }
+    }
+  },
+  "viewport": [
+    998,
+    698
+  ],
+  "device_pixel_ratio": 1.25
+}

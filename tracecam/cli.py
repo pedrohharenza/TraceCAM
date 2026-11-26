@@ -73,6 +73,7 @@ def export_copper(source, output, *, origin=None, work_area=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="PCB laser calibration and copper preview")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser('ui', help='open the desktop application')
     calibration = commands.add_parser("calibrate", help="export a calibration pattern, SVG, and settings")
     calibration.add_argument("--config", required=True, type=Path)
     calibration.add_argument("--output", required=True, type=Path, help="new output directory (must not exist)")
@@ -89,6 +90,12 @@ def main(argv=None):
     isolation.add_argument('--output', required=True, type=Path, help='new output directory')
     args = parser.parse_args(argv)
     try:
+        if args.command == 'ui':
+            try:
+                from .ui import main as ui_main
+            except ImportError as error:
+                raise ValueError('Desktop UI requires: python -m pip install -e ".[ui]"') from error
+            return ui_main()
         if args.command == 'isolate':
             plan = export_isolation(args.input, args.config, args.output)
             if plan.issues:
@@ -110,12 +117,17 @@ def main(argv=None):
 
 
 def export_isolation(source, config_path, output):
+    config = json.loads(Path(config_path).read_text(encoding='utf-8'))
+    copper, plan, settings = build_isolation(source, config)
+    publish_artifacts(isolation_artifacts(source, copper, plan, settings), output)
+    return plan
+
+
+def parse_isolation_config(config):
     try:
-        from .gerber import load_copper
-        from .isolation import Isolation, generate_isolation, preview
+        from .isolation import Isolation
     except ImportError as error:
         raise ValueError('Isolation requires installation: python -m pip install -e ".[gerber]"') from error
-    config = json.loads(Path(config_path).read_text(encoding='utf-8'))
     if not isinstance(config, dict) or set(config) != {'machine', 'isolation'}:
         raise ValueError('config must contain exactly machine and isolation objects')
     if isinstance(config['isolation'], dict) and {'isolation_width', 'overlap'} & config['isolation'].keys():
@@ -125,9 +137,21 @@ def export_isolation(source, config_path, output):
         settings = Isolation(**config['isolation'])
     except TypeError as error:
         raise ValueError(f'invalid configuration fields: {error}') from error
+    return machine, settings
+
+
+def build_isolation(source, config):
+    machine, settings = parse_isolation_config(config)
+    from .gerber import load_copper
+    from .isolation import generate_isolation
     copper = load_copper(source, origin=(settings.origin_x, settings.origin_y),
                          work_area=(machine.width, machine.height))
     plan = generate_isolation(copper, machine, settings)
+    return copper, plan, settings
+
+
+def isolation_artifacts(source, copper, plan, settings):
+    from .isolation import preview
     report = {'source': Path(source).name, 'source_sha256': copper.source_hash,
               'source_bounds': copper.source_bounds, 'translation': copper.translation,
               'units': 'mm', 'mirrored': False, 'gcode_exported': not plan.issues,
@@ -136,8 +160,7 @@ def export_isolation(source, config_path, output):
               'movements': len(plan.job.moves), 'inaccessible_boundary_mm': plan.inaccessible.length,
               'note': 'Unused copper remains. Contour offset is physical mm; loops can merge or disappear in tight spaces.'}
     artifacts = {'isolation.svg': preview(plan), 'report.json': json.dumps(report, indent=2) + '\n',
-                 'settings.json': json.dumps({'machine': asdict(machine), 'isolation': asdict(settings)}, indent=2) + '\n'}
+                 'settings.json': json.dumps({'machine': asdict(plan.job.machine), 'isolation': asdict(settings)}, indent=2) + '\n'}
     if not plan.issues:
         artifacts['isolation.gcode'] = gcode(plan.job)
-    publish_artifacts(artifacts, output)
-    return plan
+    return artifacts
