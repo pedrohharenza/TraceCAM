@@ -1,0 +1,157 @@
+TraceCAM preview rendering investigation
+======================================
+
+Conclusion
+----------
+The primary bottleneck is rendering the antialiased burn-footprint polygon as
+one large QGraphicsPathItem. Native Windows full-board redraws take ~188 ms;
+hiding this layer reduces the same view to ~18 ms. Generation is a separate
+~3.2-second initial operation, not the source of continuing pan/zoom delays.
+
+No production rendering behavior was changed during this investigation.
+Experimental variants exist only in tools/profile_rendering.py.
+
+Reproduction
+------------
+Run from the repository with the UI extra installed:
+
+  .\.venv\Scripts\python tools/profile_rendering.py --platform windows --samples 12 --output output/render-profile-native-final
+
+This opens a temporary native Qt window and closes it on completion. The default
+backend is offscreen for automation; do not equate its pan timings with native
+Windows. It can reuse backing-store pixels differently. The native run is the
+primary evidence below. Avoid moving/resizing its window while measuring.
+
+Inputs: examples/gerber/PCB_Project-Top Layer.gbr and examples/isolation.json.
+Config: 5 contour levels, 0.01 mm offset, 1 repetition, 0.02 x 0.01 mm laser spot.
+Source SHA-256: f28ed75090ac0d4bf40d0a1e0256cd1630d4b7498b5c2a9ea5bfc9f080dcbe8b
+Job: 594 loops, 89,579 movements. Inaccessible-feature diagnostics remain active.
+No generated G-code was used or sent to a machine.
+
+Environment: Windows 11, Python 3.12.10, Qt 6.12.0, Fusion style, raster widget
+viewport 998 x 698 logical pixels at device pixel ratio 1.25. Twelve observations
+per scenario with two warm-up repaints for static frame measurements. These are
+CPU paint/input service times, not a measurement of display presentation FPS.
+Small sample p95 values are tail observations, not strong distribution estimates.
+
+Method
+------
+Time import, geometry, QPainterPath conversion, artifact serialization and scene
+setup separately using perf_counter. Measure actual BoardView.paintEvent wall
+time per visible layer at fit and 8x zoom. Measure synthetic mouse presses/drags
+through QTest and repeated 2% camera zooms. Fix camera anchoring independently of
+the real cursor to ensure equivalent content in each view. Capture cProfile for
+prepare() separately so profiling overhead does not contaminate frame timings.
+Capture process working set and peak working set with GetProcessMemoryInfo.
+
+Native Windows findings (median milliseconds)
+--------------------------------------------
+Layer / scenario                      Fit whole board     8x center close-up
+Grid alone                                  1.26                 0.56
+Copper alone                                6.35                 1.68
+Exposure centerlines alone                 12.86                 3.75
+Burn footprint alone                      172.70                11.16
+Travel alone                                2.61                 2.15
+Default visible layers                    188.01                15.11
+All layers, including travel              189.98                16.96
+
+At ~188 ms per redraw, rendering alone limits complete redraw throughput to
+roughly five per second. The rendering burden falls sharply when zooming in.
+The grid and travel layers are not the primary bottleneck.
+
+Native pan/zoom:
+  Drag update:                 192.65 ms median, 229.80 ms observed tail
+  Drag paint component:        191.71 ms median
+  Changing zoom:               190.96 ms median, 199.30 ms observed tail
+  Mouse hover:                   0.03 ms median
+  Initial scene mouse press:    52.27 ms (one observation)
+
+Scene interaction disabled removed the mouse-press pause (~0.02 ms), but drag
+redraws remained ~194 ms. This isolates a secondary item hit-testing problem,
+separate from the dominant painting problem. The viewer has no direct artwork
+editing, so a production fix can avoid hit-testing these decorative geometry
+items while retaining view-level drag/pan and diagnostic-list navigation.
+
+Geometry and setup
+------------------
+Gerber import:                217 ms
+Isolation generation:      2,436 ms
+Burn footprint path build:    50 ms
+Motion path build:           128 ms
+Artifact serialization:      368 ms (~8.4 MB of generated artifact text)
+Scene setup:                  41 ms
+
+Path elements:
+  Copper:             4,213
+  Burn footprint:   118,203
+  Exposure:         177,970
+  Travel:             1,186
+
+Exposure currently starts a new subpath for each segment, inflating its element
+count. However, the footprint costs much more to paint even with fewer elements.
+Element count alone does not predict the cost of filled, antialiased geometry.
+
+Native working set: ~79 MB startup, ~109 MB after geometry, ~133 MB after preview
+path/artifact creation. After all cache/tile experiments: ~168 MB, process peak
+~194 MB. These observations do not indicate that memory capacity is the primary
+cause of the measured stalls. They are not a per-object memory allocation audit.
+
+cProfile confirms preparation time is largely geometry buffer/simplification,
+distance checks and motion validation. The cProfile totals include profiler
+overhead. No native rasterizer stack trace was captured; attributing the paint
+cost to antialiased fill complexity is an inference strongly supported by the
+layer and antialiasing experiments below.
+
+Controlled experiments (native Windows)
+--------------------------------------
+Variant                             Full redraw      Changing zoom
+Baseline                               188.01 ms        190.96 ms
+Hide burn footprint                     18.46 ms         19.66 ms
+Disable antialiasing                     22.53 ms         not measured
+Device-coordinate cache, warmed          2.29 ms        196.94 ms
+Connected exposure polylines            185.73 ms         not measured
+Footprint split into 4 x 4 tiles         36.60 ms         37.00 ms
+Footprint split into 8 x 8 tiles         27.46 ms         27.88 ms
+
+Eight-by-eight tile close-up redraw: 7.39 ms.
+Tile preprocessing: ~336 ms for 4x4, ~501 ms for 8x8, once per generated scene.
+The 8x8 full redraw observed tail was 28.99 ms; zoom tail was 29.55 ms.
+The offscreen confirmation also improved from 137 ms to 23 ms with 8x8 tiling.
+
+Ordinary device-coordinate caching is effective for panning (~3.21 ms per native
+drag update after warm-up), but a changing zoom invalidates its benefit. It is
+not a complete fix by itself. Disabling antialiasing sacrifices visual quality.
+Connected exposure paths reduce exposure-only drawing from 12.86 to 10.47 ms,
+but barely affect the complete scene because the footprint still dominates.
+
+Recommended implementation order
+--------------------------------
+1. Spatially partition the burn-footprint display into bounded vector tiles.
+   Build tiles on the existing worker; keep original geometry for validation,
+   reports and G-code. A simple 8x8 prototype was ~6.8x faster at whole-board
+   zoom and met a 33 ms redraw budget on this machine. Prefer a size/complexity
+   budget over a permanently fixed tile count for different board sizes.
+2. Suppress unnecessary scene-item hit-testing for display-only geometry.
+3. Add bounded tile/image caching to improve panning. Consider multiple zoom
+   levels or preview-only level of detail if a reliable 16 ms target is needed.
+4. Join exposure segments into continuous polylines as a secondary optimization.
+5. Re-run this benchmark and compare visual output, especially holes, tile-edge
+   seams, thin isolation bands and diagnostic overlays, before shipping.
+
+Tiling here is a performance prototype, not a completed renderer. Independent
+tile antialiasing can introduce seams, and cache eviction/memory budgets have
+not been implemented. There is no evidence yet that a GPU rewrite is necessary.
+Do not simplify manufacturing geometry, raise motion limits, or change the
+physical spot settings to address this UI rendering problem.
+
+Artifacts
+---------
+output/render-profile-native-final/results.json: native measurements and config
+output/render-profile-native-final/prepare-profile.txt: sorted preparation profile
+output/render-profile-native-final/prepare.prof: binary cProfile data
+output/render-profile-final/results.json: corrected offscreen comparison
+
+Earlier render-profile directories are exploratory runs. In particular, early
+synthetic zoom runs used cursor anchoring; use the final directories above for
+comparisons. Native and offscreen DPI differ, so their absolute timings should
+not be directly subtracted.

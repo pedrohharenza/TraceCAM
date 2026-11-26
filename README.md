@@ -4,7 +4,30 @@ TraceCAM is a planned Python application for generating G-code from PCB artwork 
 
 The intended manufacturing process uses a copper-clad board coated with solder mask ink, laser processing of that coating, and subsequent etching with ferric chloride. Gerber copper-layer files are the intended artwork input.
 
-The command-line calibration generator exports GRBL 1.1 G-code, an SVG preview, and reproducible settings. A top-copper Gerber importer resolves copper geometry, and outline isolation generates spot-compensated laser paths with preview and GRBL export. A desktop interface remains planned. Physical calibration on the target machine is still required.
+The command-line calibration generator exports GRBL 1.1 G-code, an SVG preview, and reproducible settings. A top-copper Gerber importer resolves copper geometry, and outline isolation generates spot-compensated laser paths with preview and GRBL export. The desktop interface provides interactive inspection, settings, diagnostics, calibration, and export around the same core. Physical calibration on the target machine is still required.
+
+## Desktop application
+
+From the project directory, install the desktop extra once and launch:
+
+```powershell
+.\.venv\Scripts\python -m pip install -e ".[ui]"
+.\.venv\Scripts\python -m tracecam ui
+```
+
+If needed, create the environment first with `python -m venv .venv`. Installation also provides the `tracecam-ui` desktop entry point. The UI uses Qt for Python (PySide6 Essentials); command-line operation does not require Qt.
+
+1. Select **Open Gerber** to load your top copper. The application shows a copper preview immediately using the current placement settings.
+2. Use the **Machine** and **Isolation** tabs to edit spot diameters, board dimensions, origin, contour count, offset, repetitions, feed, and power. **Load settings** accepts existing isolation/calibration configs or exported `settings.json`; **Save settings** writes the current validated settings. Repository launches load `examples/isolation.json` initially; installed copies without that file use illustrative defaults.
+3. Select **Generate isolation**. Computation runs in a background worker. Scroll over the drawing to zoom, drag to pan, and use **Fit** to see the full board. Toggle copper, burn footprint, exposure, travel, and problem layers independently. The cursor readout uses millimeters with +Y upward.
+4. Review the diagnostics below the viewer. Select a **Location** entry to zoom to an inaccessible boundary. Some topology or bounds errors have no localized geometry; the UI says so. Generation errors, including the movement limit, appear here too.
+5. **Export job** saves the generated snapshot to a new directory, including G-code only if validation passed. **Save diagnostic preview** writes preview/settings/report without G-code. Select a parent folder, then enter a new folder name; existing exports are never overwritten.
+
+Switch the operation selector to **Calibration** to edit feeds/powers and generate calibration samples without a Gerber. Its interactive preview numbers the samples; the exported SVG includes the per-sample settings legend.
+
+Changing any input marks the displayed geometry as stale and disables export until regeneration. Results finishing after a settings change are discarded. Export uses the generated snapshot; if a source file changes externally, reopen or regenerate to import the changes. Closing while a worker is active waits for that operation to finish. The UI preserves the same geometry checks, movement limit, and controller requirements as the CLI; it does not connect to or operate the laser.
+
+Desktop tests run headlessly as part of `python run_tests.py` when the UI extra is installed; otherwise they are skipped. Tests cover background completion, stale results, validation errors, holes/orientation, diagnostic navigation, calibration, and byte-equivalent UI/CLI isolation artifacts.
 
 ## Generate outline isolation
 

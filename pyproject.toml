@@ -11,9 +11,16 @@ dependencies = []
 
 [project.optional-dependencies]
 gerber = ["gerbonara==1.6.3", "shapely>=2.1,<3"]
+ui = ["gerbonara==1.6.3", "shapely>=2.1,<3", "PySide6-Essentials>=6.8,<7"]
 
 [project.scripts]
 tracecam = "tracecam.cli:main"
 
+[project.gui-scripts]
+tracecam-ui = "tracecam.ui:main"
+
 [tool.setuptools.packages.find]
 include = ["tracecam*"]
+
+[tool.setuptools.package-data]
+tracecam = ["assets/*.svg"]
