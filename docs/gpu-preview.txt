@@ -1,0 +1,124 @@
+GPU preview implementation and evaluation - 2026-11-26
+=====================================================
+
+Implementation
+--------------
+The desktop automatically uses an OpenGL viewport on supported native systems.
+It requests OpenGL 2.1 / GLSL 120, four-sample rendering and no explicit swap
+wait; the actual context and presentation behavior depend on the Qt/driver stack.
+This is a mesh renderer, not just a GPU-backed QPainter path rasterizer.
+
+Copper and burn footprints are converted into constrained triangle meshes in
+the existing worker. Polygon holes are retained. Touching/invalid buffer-union
+rings are repaired with Shapely make_valid only in the display copy before
+triangulation. Original geometry, validation, diagnostics and exports do not
+change. Exposure, travel, board boundaries and diagnostic outlines become
+screen-width line capsules with shader antialiasing. Travel remains dashed.
+
+Immutable vertices are uploaded to static GPU buffers on first drawing, and
+camera scale/offset uniforms change during pan and zoom. Native grid, labels,
+layer toggles, fit, diagnostic navigation and cursor-centered wheel behavior
+remain in the Qt view. Loading another job releases the previous GPU buffers.
+Context destruction releases shaders and buffers; a replacement context can
+recreate them from retained CPU mesh data. OpenGL operations stay on the GUI
+thread, while mesh construction runs in the existing generation worker.
+
+The UI extra now requires the full PySide6 distribution for its OpenGL modules.
+Missing modules, unsupported contexts, shader/allocation errors and mesh errors
+fall back to CPU display rather than leaving the user with a blank viewport.
+The preview identifies its renderer; fallback details are in the view tooltip.
+Set TRACECAM_RENDERER=cpu before launch to force the existing tiled/cache CPU
+renderer. Offscreen/minimal platforms always use CPU mode.
+
+Native evaluation on this computer
+---------------------------------
+GPU: Intel UHD Graphics 730, driver 31.0.101.4953.
+Qt: 6.12.0; Windows raster and native OpenGL; logical viewport 998x698, DPI 1.25.
+Both variants use the same source/config and fixed initial camera. Twenty
+measurements follow thirty warmup redraws for each operation. No concurrent
+test suite or other profiling job was run. Original tests with absent viewport
+paints were rejected; the final harness verifies every sample paints a frame.
+
+Reference case: repository Gerber, 5 contours, all ordinary layers except Travel.
+Dense case: nine quarter-scale reference footprints and one distant simple pad,
+about 1.06 million footprint path elements. This fixture draws footprint only;
+it is not a claim that nine fully independent board jobs are loaded in the UI.
+
+Median operation time, including event processing and GPU completion (ms):
+                                      CPU              GPU
+Reference static redraw              20.53            16.67
+Reference pan                        21.06            16.56
+Reference fresh zoom                 32.75            16.83
+Reference wheel zoom                 25.55            16.62
+Dense static redraw                   7.94            16.69
+Dense pan                            10.84            16.75
+Dense fresh zoom                     65.17            17.81
+Dense wheel zoom                     74.27            16.79
+
+The native presentation path frequently limits observed GPU operations to
+roughly 16.7 ms, even with swap waits disabled on the viewport format. Thus the
+already-warm CPU cache can have lower operation time for static dense views.
+The important improvement is fresh zoom: about 3.7x for small zoom increments
+and 4.4x for the wheel sequence in the dense fixture. It avoids rerasterizing
+complex paths on the CPU at each new scale.
+
+Separately instrumented paint completion (glFinish included, ms median / p95):
+                                      CPU                  GPU
+Reference fresh zoom                31.88 / 34.19         9.87 / 25.22
+Dense fresh zoom                    63.91 / 77.25         6.96 / 32.15
+Dense wheel zoom                    73.41 / 96.90         5.15 / 23.34
+Dense pan                            8.85 / 90.21         7.90 / 21.90
+
+GPU paint is substantially cheaper for new zoom levels, but driver/presentation
+tails remain. These short runs are not a guarantee of steady 60 FPS or a promise
+that all GPU views are faster than a warmed CPU cache. Initial exploratory runs
+showed driver warmup stalls; only the final warmed comparison is tabulated here.
+
+Display preparation (not Gerber parsing/isolation generation): reference CPU
+tiles 1.37 s vs GPU meshes 2.31 s; dense CPU tiles 14.84 s vs GPU meshes 8.33 s.
+Uploaded vertex data: reference 15,877,800 bytes (~15.1 MiB); dense 25,623,936
+bytes (~24.4 MiB). These are buffer payloads, not total process/GPU memory.
+
+Validation and limits
+---------------------
+49 automated tests pass, including mesh coverage of holes/disconnected shapes,
+display-only validity repair, no connections across travel moves, empty data,
+and exact CPU/GPU preparation export/diagnostic equivalence. Native validation
+also checks actual window pixels, line visibility, holes, layer toggles, cursor
+anchoring, unchanged buffer IDs during zoom, buffer replacement and simulated
+runtime fallback. Native reference and dense screenshots were inspected.
+
+GPU rasterization is not pixel-identical to Qt's CPU rasterization. Subpixel
+features can look different at distant zoom, especially tiny burn bands; zoom
+in and enable Exposure to inspect paths. Mesh coordinates are float32 for the
+preview; exports retain the original coordinates. A CPU fallback after GPU mesh
+preparation uses retained vector paths; forcing CPU mode and regenerating also
+builds the adaptive footprint tiles.
+
+This implementation does not add a multi-board workspace, per-region GPU
+visibility indexing, mesh eviction or level-of-detail meshes. Qt rejects wholly
+offscreen layer items and the GPU clips triangles; a partially visible layer's
+buffer is still submitted. Those are follow-up scaling opportunities. GPU upload
+on first draw is synchronous; very large jobs may still pause during upload.
+Large real boards and other graphics drivers need additional validation.
+
+Reproduction
+------------
+  .\.venv\Scripts\python -m pip install -e ".[ui]"
+  .\.venv\Scripts\python -m tracecam ui
+  .\.venv\Scripts\python tools/validate_gpu.py
+  .\.venv\Scripts\python tools/profile_gpu.py
+
+Raw results: docs/performance/gpu-comparison.json
+Native window screenshots: output/gpu-profile/*-screen.png
+The older profiling tools explicitly select CPU rendering so their tiled/cache
+comparisons remain meaningful. GPU captures use the native window: Qt's generic
+grabFramebuffer path did not capture the QGraphicsView-owned rendering reliably.
+
+API references used for this implementation:
+https://doc.qt.io/qt-6/qopenglwidget.html
+https://doc.qt.io/qtforpython-6/PySide6/QtOpenGLWidgets/QOpenGLWidget.html
+https://shapely.readthedocs.io/en/2.1.0/reference/shapely.constrained_delaunay_triangles.html
+
+The implementation includes the preceding zoom fix and profiling report.
+No machine-control behavior is introduced.

@@ -225,6 +225,31 @@ class DesktopTests(unittest.TestCase):
         self.window.checks['Burn footprint'].setChecked(True)
         self.assertTrue(all(tile.isVisible() for tile in layer.childItems()))
 
+    def test_wheel_zoom_keeps_current_cursor_position_fixed(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtGui import QWheelEvent
+        from shapely.geometry import box
+        self.window.show()
+        self.app.processEvents()
+        view = self.window.view
+        view.display({'layers': {'Copper': painter_path(box(0, 0, 10, 10))}}, {})
+        for zoom in (1, .1, 10):
+            view.fit()
+            view.scale(zoom, zoom)
+            view.expand_pan_area()
+            for position, delta in ((QPoint(75, 90), 120), (QPoint(300, 240), 120),
+                                    (QPoint(90, 180), -120)):
+                before = view.mapToScene(position)
+                old_scale = view.transform().m11()
+                event = QWheelEvent(QPointF(position), QPointF(view.viewport().mapToGlobal(position)),
+                                    QPoint(), QPoint(0, delta), Qt.MouseButton.NoButton,
+                                    Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+                # No preceding mouse move: the wheel position must be sufficient.
+                self.app.sendEvent(view.viewport(), event)
+                after = view.mapFromScene(before)
+                self.assertLessEqual((after-position).manhattanLength(), 2)
+                self.assertAlmostEqual(view.transform().m11()/old_scale, 1.25 if delta > 0 else .8)
+
     def test_panning_at_fit_and_zoomed_out_without_scrollbars(self):
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
