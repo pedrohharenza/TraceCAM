@@ -96,6 +96,20 @@ class Job:
     moves: tuple[Travel | Expose, ...]
     samples: tuple[Sample, ...]
 
+    @property
+    def passes(self):
+        return self.calibration.passes
+
+    title = 'calibration'
+
+
+@dataclass(frozen=True)
+class MotionJob:
+    machine: Machine
+    moves: tuple[Travel | Expose, ...]
+    passes: int
+    title: str = 'isolation'
+
 
 def generate(machine: Machine, settings: Calibration) -> Job:
     if max(settings.powers) > machine.max_power:

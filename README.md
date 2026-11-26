@@ -4,7 +4,42 @@ TraceCAM is a planned Python application for generating G-code from PCB artwork 
 
 The intended manufacturing process uses a copper-clad board coated with solder mask ink, laser processing of that coating, and subsequent etching with ferric chloride. Gerber copper-layer files are the intended artwork input.
 
-The command-line calibration generator exports GRBL 1.1 G-code, an SVG preview, and reproducible settings. A first top-copper Gerber importer resolves copper geometry and exports an SVG preview. PCB laser path generation and a desktop interface remain planned. Physical calibration on the target machine is still required.
+The command-line calibration generator exports GRBL 1.1 G-code, an SVG preview, and reproducible settings. A top-copper Gerber importer resolves copper geometry, and outline isolation generates spot-compensated laser paths with preview and GRBL export. A desktop interface remains planned. Physical calibration on the target machine is still required.
+
+## Generate outline isolation
+
+After installing the `[gerber]` extra as described below:
+
+```powershell
+.\.venv\Scripts\python -m tracecam isolate --input "examples/gerber/PCB_Project-Top Layer.gbr" --config examples/isolation.json --output output/isolation-001
+```
+
+This follows the boundaries of combined pads, tracks, and copper pours, including internal openings. It removes narrow bands of ink for subsequent etching; unused copper elsewhere stays protected and remains on the board. It does not hatch-fill large empty areas.
+
+Copy and edit `examples/isolation.json` before use. Its board dimensions, spot size, feed, and power are illustrative, not measured production settings. Board bounds are explicit and are never inferred from copper extents. The `machine` section has the same meaning as for calibration.
+
+| Isolation setting | Meaning |
+| --- | --- |
+| `board_x`, `board_y`, `board_width`, `board_height` | Rectangular board bounds in G54 millimeters, within the machine work area. |
+| `origin_x`, `origin_y` | Placement of the lower-left copper extent, in the same work coordinates. No mirroring is applied. |
+| `feed`, `power` | Exposure speed in mm/min and raw S value, established by calibration. |
+| `contour_count` | Number of offset contour levels, including the first spot-compensated outline. Integer from 1 to 100. |
+| `contour_offset` | Additional distance between successive contour levels in physical mm, at least 0.0001 mm. Also required for a single contour, where it is unused. |
+| `passes` | Repeat each outline this many times at the same location, from 1 to 100. This does not widen the band. |
+
+The first outline compensates for the axis-aligned elliptical laser spot. Additional outlines are offset from that compensated shape in physical millimeters: 0, `contour_offset`, twice `contour_offset`, and so on. The specified spacing is the same along X, Y, and diagonal edges, even with an elliptical spot. There is no automatic contour-count calculation from a target band width. Each level can contain many separate loops around pads, tracks, pours, and internal openings; loops can merge or disappear in tight spaces. Sharp inside corners retain a small rounded ink remnant because a finite spot cannot reach their tips.
+
+For example, `contour_count: 3`, `contour_offset: 0.005`, and `passes: 1` generates the first compensated outline plus outlines 0.005 mm and 0.010 mm farther into the non-copper area, burning each once. `passes: 2` repeats every outline in place. To make a continuous cleared band, choose an offset smaller than the measured spot's narrower diameter; larger offsets intentionally leave ink between bands. The example config uses five contours at 0.01 mm spacing and preserves the configured 0.02 × 0.01 mm spot.
+
+Older isolation configs must replace `isolation_width` and `overlap` with `contour_count` and `contour_offset`. The loader reports a migration error for the old fields. Existing exported files are unchanged.
+
+Paths include a small conservative clearance for imported polygon approximation and export rounding (based on the 0.001 mm importer tolerance). All motion coordinates are rounded to the same four decimals used by G-code; copper clearance and the full elliptical burn bounds are checked after rounding. The SVG uses these same movements. It shows copper in brown, estimated burn bands in orange, exposure centerlines in red, laser-off travel in dashed blue, and detected inaccessible boundaries in magenta. The initial move from the machine's unknown position is not drawn.
+
+Successful exports publish `isolation.svg`, `isolation.gcode`, `settings.json`, and `report.json` together in a new directory. The report records the Gerber hash, translation, movement count, and diagnostics. Reuse `settings.json` with the same source to reproduce the job. GRBL configuration and work-origin requirements are the same as for calibration below. There is no Z motion or machine connection.
+
+If a first offset merges separate copper islands, eliminates internal openings, or leaves inaccessible recesses beyond ordinary inside-corner rounding, the command flags isolation as incomplete. If a burn footprint leaves the board/work area or approaches protected copper too closely, export is also blocked. It writes the diagnostic SVG, settings, and report, **omits G-code**, and returns exit status 2. It does not clip loops or silently skip inaccessible gaps. Magenta marks detected inaccessible boundary sections; a topology-change diagnostic may also occur without a magenta section. Invalid input/configuration fails before publishing any output.
+
+The real reference board still triggers inaccessible-boundary diagnostics with the example 0.02 × 0.01 mm spot. Inspect the preview and use actual measured machine settings; do not reduce the configured spot size just to bypass the check. For a simple software-only successful export, use `tests/fixtures/copper-simple.gbr` with the same example config. These geometry checks are not a netlist connectivity check or a physical etching guarantee. Jobs are limited to 100 offset contours and 100,000 movements.
 
 ## Preview a top copper Gerber
 
@@ -18,9 +53,9 @@ python -m venv .venv
 
 Open `output/top-copper-001/copper.svg` in a browser. Brown is copper to preserve, white is empty space. The preview shows copper dimensions and coordinate ranges, with +X right and +Y up. It preserves orientation and does not mirror the input. These dimensions describe the copper extent, **not the board outline**.
 
-The example imports 100 pads, 140 straight track segments, and one filled region, with a copper extent of approximately 24 by 34 mm. Only the top layer is read. `--origin X Y` translates the lower-left copper extent to those millimeter coordinates; omitting it preserves the source coordinates, including negative values. Optional `--work-area WIDTH HEIGHT` rejects copper outside X=0..WIDTH, Y=0..HEIGHT. It does not clip artwork or define a manufacturing board boundary.
+The example imports 100 pads, 143 straight track segments, and one filled region, with a copper extent of approximately 24 by 34 mm. Only the top layer is read. `--origin X Y` translates the lower-left copper extent to those millimeter coordinates; omitting it preserves the source coordinates, including negative values. Optional `--work-area WIDTH HEIGHT` rejects copper outside X=0..WIDTH, Y=0..HEIGHT. It does not clip artwork or define a manufacturing board boundary.
 
-The output directory must be new. `copper.svg` and `import.json` are published together; the report records the source SHA-256, original and placed bounds, translation, object count, copper area, and curve tolerance. The source file is unchanged. This command produces artwork geometry only; board bounds, ink-removal regions, laser compensation, and PCB G-code are the next milestone.
+The output directory must be new. `copper.svg` and `import.json` are published together; the report records the source SHA-256, original and placed bounds, translation, object count, copper area, and curve tolerance. The source file is unchanged. This command produces artwork geometry only; use `isolate` for outline laser paths and PCB G-code.
 
 The first supported subset is deliberately narrow:
 
