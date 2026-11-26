@@ -62,6 +62,7 @@ def main():
         parser.error('use at least 3 samples')
     args.output.mkdir(parents=True, exist_ok=True)
     os.environ['QT_QPA_PLATFORM'] = args.platform
+    os.environ['TRACECAM_RENDERER'] = 'cpu'  # This harness measures the CPU path.
     from PySide6.QtCore import QPoint, Qt, qVersion
     from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPainterPath
     from PySide6.QtWidgets import QApplication, QGraphicsItem, QGraphicsView

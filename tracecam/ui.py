@@ -5,10 +5,11 @@ from collections import OrderedDict
 from datetime import datetime
 import json
 import math
+import os
 from pathlib import Path
 import sys
 
-from PySide6.QtCore import QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, Signal, Slot
+from PySide6.QtCore import QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPalette, QPen, QTransform
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGraphicsScene,
@@ -339,25 +340,38 @@ def problem_regions(geometry):
     return [geometry.bounds]
 
 
-def prepare(source, config, operation):
+def gpu_display(result, geometries):
+    """Prepare immutable GPU data in the worker, retaining CPU fallback paths."""
+    try:
+        from .gpu import fill_mesh, line_mesh
+        result['gpu_meshes'] = {name: fill_mesh(geometries[name]) if name in geometries else line_mesh(path)
+                                for name, path in result['layers'].items()}
+    except Exception as error:
+        result['gpu_error'] = str(error)
+    return result
+
+
+def prepare(source, config, operation, gpu=False):
     """Worker-only pipeline. Returned artifacts are a snapshot of this job."""
     if operation == 'preview':
         machine, settings = parse_isolation_config(config)
         copper = load_copper(source, origin=(settings.origin_x, settings.origin_y))
         board = box(settings.board_x, settings.board_y, settings.board_x + settings.board_width,
                     settings.board_y + settings.board_height)
-        return dict(layers={'Board': painter_path(board), 'Copper': painter_path(copper.geometry)},
+        result = dict(layers={'Board': painter_path(board), 'Copper': painter_path(copper.geometry)},
                     artifacts={}, issues=[], regions=[], ready=False,
                     summary=f'{copper.object_count} Gerber objects • Copper preview only; generate isolation to validate.')
+        return gpu_display(result, {'Copper': copper.geometry}) if gpu else result
     if operation == 'isolation':
         copper, plan, settings = build_isolation(source, config)
         layers = {'Board': painter_path(plan.board), 'Copper': painter_path(plan.copper),
                   'Burn footprint': painter_path(plan.footprint), 'Problems': painter_path(plan.inaccessible)}
         layers['Exposure'], layers['Travel'] = motion_paths(plan.job)
-        return dict(layers=layers, artifacts=isolation_artifacts(source, copper, plan, settings),
-                    footprint_tiles=footprint_tiles(plan.footprint, layers['Burn footprint']),
+        result = dict(layers=layers, artifacts=isolation_artifacts(source, copper, plan, settings),
+                    footprint_tiles=() if gpu else footprint_tiles(plan.footprint, layers['Burn footprint']),
                     issues=list(plan.issues), regions=problem_regions(plan.inaccessible), ready=not plan.issues,
                     summary=f'{plan.contour_count} contour levels • {len(plan.paths)} loops • {len(plan.job.moves):,} movements')
+        return gpu_display(result, {'Copper': plan.copper, 'Burn footprint': plan.footprint}) if gpu else result
     if not isinstance(config, dict) or set(config) != {'machine', 'calibration'}:
         raise ValueError('config must contain exactly machine and calibration objects')
     try:
@@ -374,12 +388,13 @@ def prepare(source, config, operation):
                       xfact=rx, yfact=ry, origin=(0, 0))
     exposure, travel = motion_paths(job)
     footprint_path = painter_path(footprint)
-    return dict(layers={'Exposure': exposure, 'Travel': travel, 'Burn footprint': footprint_path},
-                footprint_tiles=footprint_tiles(footprint, footprint_path),
+    result = dict(layers={'Exposure': exposure, 'Travel': travel, 'Burn footprint': footprint_path},
+                footprint_tiles=() if gpu else footprint_tiles(footprint, footprint_path),
                 artifacts={'calibration.gcode': gcode(job), 'calibration.svg': svg(job),
                            'settings.json': json.dumps({'machine': asdict(machine), 'calibration': asdict(settings)}, indent=2) + '\n'},
                 issues=[], regions=[], ready=True, samples=[(s.index, s.x, s.y) for s in job.samples],
                 summary=f'Calibration • {len(job.samples)} samples • {len(job.moves):,} movements')
+    return gpu_display(result, {'Burn footprint': footprint}) if gpu else result
 
 
 class WorkerSignals(QObject):
@@ -402,6 +417,7 @@ class Worker(QRunnable):
 
 class BoardView(QGraphicsView):
     position = Signal(str)
+    backend_changed = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -414,9 +430,48 @@ class BoardView(QGraphicsView):
         self.setInteractive(False)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self.setMouseTracking(True)
         self.layers = {}
+        self.gpu_enabled = False
+        self.last_display = None
+        self.backend_message = 'CPU preview'
+        if os.environ.get('TRACECAM_RENDERER', 'auto') != 'cpu' and QApplication.platformName() not in ('offscreen', 'minimal'):
+            try:
+                from .gpu import GPUViewport
+                viewport = GPUViewport()
+                viewport.failed.connect(self.gpu_failed, Qt.ConnectionType.QueuedConnection)
+                self.setViewport(viewport)
+                self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+                self.gpu_enabled = True
+                self.backend_message = 'GPU preview'
+            except (ImportError, RuntimeError) as error:
+                self.backend_message = 'CPU preview (GPU unavailable)'
+                self.setToolTip(str(error))
+
+    def gpu_failed(self, reason):
+        if not self.gpu_enabled:
+            return
+        self.gpu_enabled = False
+        old = self.viewport()
+        if old.isValid():
+            old.cleanup()
+        self.setViewport(QWidget())
+        self.backend_message = 'CPU preview (GPU unavailable)'
+        self.setToolTip(reason)
+        self.backend_changed.emit(f'GPU unavailable: {reason}')
+        if self.last_display:
+            result, visible = self.last_display
+            visible = {name: item.isVisible() for name, item in self.layers.items()}
+            self.display(result, visible)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self.check_gpu)
+
+    def check_gpu(self):
+        if self.gpu_enabled and not self.viewport().isValid():
+            self.gpu_failed('OpenGL context unavailable')
 
     def expand_pan_area(self):
         # Keep scrollable space around the viewport, even when artwork fits.
@@ -454,7 +509,8 @@ class BoardView(QGraphicsView):
         painter.save()
         painter.resetTransform()
         painter.setPen(QColor('#506176'))
-        painter.drawText(12, self.viewport().height() - 12, f'Grid: {self.grid_spacing():g} mm')
+        painter.drawText(12, self.viewport().height() - 12,
+                         f'Grid: {self.grid_spacing():g} mm • {self.backend_message}')
         painter.restore()
 
     def resizeEvent(self, event):
@@ -462,11 +518,21 @@ class BoardView(QGraphicsView):
         self.expand_pan_area()
 
     def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if not delta:
+            event.accept()
+            return
+        # Use this wheel event's position, rather than Qt's cached mouse
+        # position (which is unreliable with scene interaction disabled).
+        cursor = event.position().toPoint()
+        target = self.mapToScene(cursor)
         self.expand_pan_area()
-        factor = 1.25 if event.angleDelta().y() > 0 else 0.8
+        factor = 1.25 if delta > 0 else 0.8
         if 0.01 < self.transform().m11() * factor < 100000:
             self.scale(factor, factor)
         self.expand_pan_area()
+        offset = self.mapToScene(cursor) - target
+        self.translate(offset.x(), offset.y())
         event.accept()
 
     def mouseMoveEvent(self, event):
@@ -488,6 +554,14 @@ class BoardView(QGraphicsView):
         self.expand_pan_area()
 
     def display(self, result, visible):
+        self.last_display = (result, dict(visible))
+        if self.gpu_enabled and result.get('gpu_error'):
+            self.gpu_failed(result['gpu_error'])
+            return
+        if self.gpu_enabled and self.viewport().isValid():
+            self.viewport().makeCurrent()
+            self.viewport().clear_buffers()
+            self.viewport().doneCurrent()
         self.scene().clear()
         self.layers = {}
         for name in COLORS:
@@ -499,7 +573,12 @@ class BoardView(QGraphicsView):
             if name == 'Travel':
                 pen.setStyle(Qt.PenStyle.DashLine)
             filled = name in ('Copper', 'Burn footprint')
-            if name == 'Burn footprint' and result.get('footprint_tiles'):
+            if self.gpu_enabled and name in result.get('gpu_meshes', {}):
+                from .gpu import GPUItem
+                item = GPUItem(self.viewport(), result['gpu_meshes'][name], COLORS[name],
+                               2 if name == 'Problems' else 1, name == 'Travel')
+                self.scene().addItem(item)
+            elif name == 'Burn footprint' and result.get('footprint_tiles'):
                 item = FootprintLayer(result['layers'][name], result['footprint_tiles'])
                 self.scene().addItem(item)
             else:
@@ -816,7 +895,8 @@ class MainWindow(QMainWindow):
         except ValueError as error:
             self.show_error(str(error))
             return
-        self.submit(lambda: prepare(source, config, operation), 'Generating…')
+        use_gpu = self.view.gpu_enabled
+        self.submit(lambda: prepare(source, config, operation, gpu=use_gpu), 'Generating…')
 
     def submit(self, function, message):
         self.busy = True

@@ -1,0 +1,263 @@
+{
+  "qt": "6.12.0",
+  "dpr": 1.25,
+  "viewport": [
+    998,
+    698
+  ],
+  "source_sha256": "f28ed75090ac0d4bf40d0a1e0256cd1630d4b7498b5c2a9ea5bfc9f080dcbe8b",
+  "config": {
+    "machine": {
+      "controller": "grbl-1.1",
+      "width": 220,
+      "height": 220,
+      "max_power": 1000,
+      "laser_mode": "M4",
+      "max_travel_x": 220,
+      "max_travel_y": 220,
+      "laser_spot_x": 0.02,
+      "laser_spot_y": 0.01
+    },
+    "isolation": {
+      "board_x": 4,
+      "board_y": 4,
+      "board_width": 26,
+      "board_height": 36,
+      "origin_x": 5,
+      "origin_y": 5,
+      "feed": 600,
+      "power": 200,
+      "contour_count": 5,
+      "contour_offset": 0.01,
+      "passes": 1
+    }
+  },
+  "cases": {
+    "reference": {
+      "tile_preparation_ms": 1449.1037000007054,
+      "measurements": {
+        "default/static": {
+          "samples": 20,
+          "median_ms": 20.542700000078185,
+          "p95_ms": 22.209700000530574,
+          "max_ms": 22.45029999903636,
+          "cache_hits": 1280,
+          "cache_misses": 0,
+          "cache_bytes": 2246216
+        },
+        "default/pan": {
+          "samples": 20,
+          "median_ms": 21.28880000054778,
+          "p95_ms": 34.783600000082515,
+          "max_ms": 36.60440000021481,
+          "cache_hits": 896,
+          "cache_misses": 384,
+          "cache_bytes": 9007836
+        },
+        "default/fine_zoom": {
+          "samples": 20,
+          "median_ms": 33.05970000110392,
+          "p95_ms": 34.723200002190424,
+          "max_ms": 38.70150000147987,
+          "cache_hits": 0,
+          "cache_misses": 1739,
+          "cache_bytes": 2246216
+        },
+        "default/wheel": {
+          "samples": 20,
+          "median_ms": 25.050300000657444,
+          "p95_ms": 39.66750000108732,
+          "max_ms": 42.247599998518126,
+          "cache_hits": 64,
+          "cache_misses": 1262,
+          "cache_bytes": 36572932
+        },
+        "no_footprint/static": {
+          "samples": 20,
+          "median_ms": 16.73570000093605,
+          "p95_ms": 19.295900001452537,
+          "max_ms": 20.66980000017793,
+          "cache_hits": 0,
+          "cache_misses": 0,
+          "cache_bytes": 0
+        },
+        "no_footprint/pan": {
+          "samples": 20,
+          "median_ms": 17.29429999977583,
+          "p95_ms": 18.670599998586113,
+          "max_ms": 18.92489999954705,
+          "cache_hits": 0,
+          "cache_misses": 0,
+          "cache_bytes": 0
+        },
+        "no_footprint/fine_zoom": {
+          "samples": 20,
+          "median_ms": 18.363099999987753,
+          "p95_ms": 20.619499999156687,
+          "max_ms": 20.917700003337814,
+          "cache_hits": 0,
+          "cache_misses": 0,
+          "cache_bytes": 0
+        },
+        "no_footprint/wheel": {
+          "samples": 20,
+          "median_ms": 17.25454999905196,
+          "p95_ms": 20.04759999908856,
+          "max_ms": 20.723300000099698,
+          "cache_hits": 0,
+          "cache_misses": 0,
+          "cache_bytes": 0
+        },
+        "no_exposure/static": {
+          "samples": 20,
+          "median_ms": 10.556499999438529,
+          "p95_ms": 11.65479999690433,
+          "max_ms": 12.422900003002724,
+          "cache_hits": 1280,
+          "cache_misses": 0,
+          "cache_bytes": 2246216
+        },
+        "no_exposure/pan": {
+          "samples": 20,
+          "median_ms": 11.183149999851594,
+          "p95_ms": 24.707100001251092,
+          "max_ms": 26.480600001377752,
+          "cache_hits": 896,
+          "cache_misses": 384,
+          "cache_bytes": 9007836
+        },
+        "no_exposure/fine_zoom": {
+          "samples": 20,
+          "median_ms": 22.606900001846952,
+          "p95_ms": 25.06099999664002,
+          "max_ms": 25.7114999985788,
+          "cache_hits": 0,
+          "cache_misses": 1739,
+          "cache_bytes": 2246216
+        },
+        "no_exposure/wheel": {
+          "samples": 20,
+          "median_ms": 16.365449999284465,
+          "p95_ms": 30.03829999943264,
+          "max_ms": 54.538599997613346,
+          "cache_hits": 64,
+          "cache_misses": 1262,
+          "cache_bytes": 36572932
+        },
+        "no_copper/static": {
+          "samples": 20,
+          "median_ms": 13.872550001906347,
+          "p95_ms": 16.482399998494657,
+          "max_ms": 17.16379999925266,
+          "cache_hits": 1280,
+          "cache_misses": 0,
+          "cache_bytes": 2246216
+        },
+        "no_copper/pan": {
+          "samples": 20,
+          "median_ms": 15.922149999823887,
+          "p95_ms": 27.59940000032657,
+          "max_ms": 27.837600002385443,
+          "cache_hits": 896,
+          "cache_misses": 384,
+          "cache_bytes": 9007836
+        },
+        "no_copper/fine_zoom": {
+          "samples": 20,
+          "median_ms": 25.54124999915075,
+          "p95_ms": 28.49219999916386,
+          "max_ms": 29.332300000532996,
+          "cache_hits": 0,
+          "cache_misses": 1739,
+          "cache_bytes": 2246216
+        },
+        "no_copper/wheel": {
+          "samples": 20,
+          "median_ms": 20.056949999343487,
+          "p95_ms": 31.343000002379995,
+          "max_ms": 33.910000001924345,
+          "cache_hits": 64,
+          "cache_misses": 1262,
+          "cache_bytes": 36572932
+        }
+      }
+    },
+    "dense": {
+      "tile_preparation_ms": 13490.08590000085,
+      "measurements": {
+        "default/static": {
+          "samples": 20,
+          "median_ms": 7.695549998970819,
+          "p95_ms": 8.898399999452522,
+          "max_ms": 9.713899999042042,
+          "cache_hits": 5120,
+          "cache_misses": 0,
+          "cache_bytes": 429848
+        },
+        "default/pan": {
+          "samples": 20,
+          "median_ms": 7.946149999042973,
+          "p95_ms": 79.54980000067735,
+          "max_ms": 79.87969999885536,
+          "cache_hits": 3584,
+          "cache_misses": 1536,
+          "cache_bytes": 1721728
+        },
+        "default/fine_zoom": {
+          "samples": 20,
+          "median_ms": 58.32215000009455,
+          "p95_ms": 64.97659999877214,
+          "max_ms": 66.12030000178493,
+          "cache_hits": 0,
+          "cache_misses": 5120,
+          "cache_bytes": 429848
+        },
+        "default/wheel": {
+          "samples": 20,
+          "median_ms": 73.16855000135547,
+          "p95_ms": 93.02259999822127,
+          "max_ms": 95.18570000000182,
+          "cache_hits": 256,
+          "cache_misses": 3225,
+          "cache_bytes": 23999196
+        },
+        "no_footprint/static": {
+          "samples": 20,
+          "median_ms": 1.5440999995917082,
+          "p95_ms": 3.45730000117328,
+          "max_ms": 4.329199997300748,
+          "cache_hits": 0,
+          "cache_misses": 0,
+          "cache_bytes": 0
+        },
+        "no_footprint/pan": {
+          "samples": 20,
+          "median_ms": 1.4833999994152691,
+          "p95_ms": 4.175300000497373,
+          "max_ms": 6.596799998078495,
+          "cache_hits": 0,
+          "cache_misses": 0,
+          "cache_bytes": 0
+        },
+        "no_footprint/fine_zoom": {
+          "samples": 20,
+          "median_ms": 1.4211500019882806,
+          "p95_ms": 4.6938000014051795,
+          "max_ms": 5.013699999835808,
+          "cache_hits": 0,
+          "cache_misses": 0,
+          "cache_bytes": 0
+        },
+        "no_footprint/wheel": {
+          "samples": 20,
+          "median_ms": 1.3254499972390477,
+          "p95_ms": 5.2394000013009645,
+          "max_ms": 9.030999997776235,
+          "cache_hits": 0,
+          "cache_misses": 0,
+          "cache_bytes": 0
+        }
+      }
+    }
+  }
+}

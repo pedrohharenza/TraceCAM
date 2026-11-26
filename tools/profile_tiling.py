@@ -22,6 +22,7 @@ def main():
     if args.samples < 3:
         parser.error('at least three samples required')
     os.environ['QT_QPA_PLATFORM'] = args.platform
+    os.environ['TRACECAM_RENDERER'] = 'cpu'
     from PySide6.QtCore import QRectF, Qt, qVersion
     from PySide6.QtGui import QFont, QFontDatabase
     from PySide6.QtWidgets import QApplication, QGraphicsView

@@ -1,0 +1,117 @@
+Current renderer bottleneck investigation - 2026-11-26
+====================================================
+
+Scope
+-----
+Profiled the working-tree renderer after the cursor-centered wheel-zoom fix.
+No production rendering changes were made during this investigation. Added
+tools/profile_current_renderer.py for repeatable layer-ablation measurements,
+real wheel-event dispatch and separate cProfile captures.
+
+Native Windows, Qt 6.12, 998x698 viewport, device pixel ratio 1.25; 20 samples
+per measurement. Input/config hashes and settings are stored in the raw JSON.
+The reference board uses examples/isolation.json (5 contours). The dense case
+uses nine quarter-scale footprint copies plus a distant simple pad; it is a
+rendering stress fixture, not another validated PCB. It displays footprint
+only, whereas the reference displays the normal layers except Travel.
+
+Results: median / observed p95 in milliseconds
+--------------------------------------------
+Operation                          Reference             Dense fixture
+Warmed full-view redraw             20.54 / 22.21          7.70 / 8.90
+Pan with initially cold phases      21.29 / 34.78          7.95 / 79.55
+Fresh zoom levels (2% per step)      33.06 / 34.72         58.32 / 64.98
+Actual wheel zoom over artwork      25.05 / 39.67         73.17 / 93.02
+
+The wheel sequence has ten zoom-in and ten zoom-out events at the same cursor
+position over artwork. Its changing visible area differs from the fine-zoom
+test; these sequences are not interchangeable FPS estimates. An exploratory
+wheel run aimed at empty space was discarded and the final run explicitly
+anchors the cursor over dense geometry.
+
+Each operation resets the cache and warms the initial camera. Pan advances by
+3 logical pixels per sample, introducing different physical-pixel phases at
+1.25 DPI. Static redraw tests are warm-cache measurements. Wall timings are
+unprofiled; cProfile captures are separate and include instrumentation overhead.
+Only one benchmark ran at a time. These are short sequences, not sustained UI
+latency or refresh-rate guarantees.
+
+Finding 1: fresh zoom still rasterizes complex vectors on the UI thread
+---------------------------------------------------------------------
+Dense fine zoom: 58.32 ms with footprint, 1.42 ms with footprint hidden.
+Dense actual wheel: 73.17 ms with footprint, 1.33 ms with footprint hidden.
+The fine-zoom sequence recorded zero cache hits and 5,120 misses. This is
+expected: exact scale is part of the cache key and one-off resolutions remain
+vector-only. In the separate CPU profile, QPainter.drawPath takes 1.001 of
+1.360 seconds (~74%) across 20 fine-zoom frames. Tile paint callbacks account
+for 1.265 seconds including that drawPath time. Cache lookup/admission and
+clipping contribute smaller costs. No native rasterizer stack was captured;
+the evidence identifies the Qt drawing call, not its internal subroutines.
+
+Finding 2: cache warmup causes occasional pan stalls
+-------------------------------------------------
+Dense pan has an excellent ~8 ms median but ~80 ms p95. It records 3,584 hits
+and 1,536 misses. Fractional physical-pixel alignment changes require another
+image; first use draws vectors and second use creates the image synchronously.
+Thus fast warmed panning does not mean every pan frame is fast.
+Dense cache storage was ~1.64 MiB after pan and ~22.9 MiB after wheel zoom,
+below its 64 MiB budget. Increasing that budget alone would not address these
+fresh-key misses. It may help different workloads, but this run does not show
+cache capacity as the limiting factor.
+
+Finding 3: exposure and copper dominate the warmed reference-board view
+--------------------------------------------------------------------
+Reference full-view redraw: 20.54 ms.
+With Exposure hidden:       10.56 ms.
+With Copper hidden:         13.87 ms.
+With footprint hidden:      16.74 ms.
+These ablations are measured separately and their deltas are not strictly
+additive. The independent production layer sweep agrees: exposure-only 10.13
+ms, copper-only 6.55 ms, cached footprint-only 3.82 ms, grid-only 0.92 ms.
+The exposure path and copper remain untiled vector scene items. The warmed
+footprint cache is effective; it is no longer the reference overview's largest
+individual drawing cost. Mouse hover (~0.013 ms) and press (~0.061 ms) are not
+significant in the production interaction run; drag median was ~20.08 ms.
+
+Finding 4: initial preparation is a separate bottleneck
+-----------------------------------------------------
+Reference unprofiled stages: import 223 ms; isolation geometry 2,363 ms; adaptive
+plus overview tiles 1,408 ms; export serialization 350 ms; motion paths 68 ms;
+footprint path 49 ms; scene setup 31 ms. Tile preparation for the dense fixture
+was 13,490 ms. These costs occur before ongoing interactive rendering.
+The preparation CPU profile attributes most tile setup time to geometric
+intersections (1.27 seconds across 520 calls), with additional path conversion.
+It also shows isolation buffering, simplification and validation costs; these
+should not be confused with viewport drawing time.
+
+Recommended next work
+---------------------
+1. For complex-board responsiveness, decouple fresh tile-image generation from
+   interactive painting. Reuse an available image temporarily during zoom and
+   refine at the exact final resolution after interaction settles. Build images
+   in a worker using QImage, install on the GUI thread, reject stale results,
+   and bound pending work and memory. This would intentionally allow temporary
+   preview softness; manufacturing geometry and exports must remain exact.
+   Measure cold pan, wheel p95, settling time and visual quality before adopting.
+2. For the current small-board overview, spatially partition/cache exposure and
+   copper rendering. Hiding Exposure roughly halves warmed redraw time, so it
+   is the first additional layer to investigate. Measure rather than assuming
+   a larger footprint cache or GPU rewrite is needed.
+3. Treat faster preparation as a separate task: profile/reduce repeated clipping
+   and retained overview construction, especially for dense shapes.
+
+Reproduction and artifacts
+--------------------------
+  .\.venv\Scripts\python tools/profile_rendering.py --production --platform windows --samples 20 --output output/current-render-profile
+  .\.venv\Scripts\python tools/profile_current_renderer.py
+
+docs/performance/current-production.json: layer, preparation and drag timings.
+docs/performance/current-detail.json: ablations, wheel timings and cache counts.
+docs/performance/current-*-*.txt: CPU profiles for reference/dense static/zoom.
+output/current-render-profile/prepare-profile.txt and prepare.prof: preparation
+CPU details. The older production harness alternates two zoom scales and can
+reuse their cache entries; use the new fine-zoom test for fresh-scale behavior.
+
+The profiling script passed Python compilation. No renderer code was changed
+in this investigation, so the UI test suite was not rerun. Previous uncommitted
+cursor-zoom changes remain in place. No commit or push was performed.
