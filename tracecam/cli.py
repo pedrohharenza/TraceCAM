@@ -58,12 +58,13 @@ def export_copper(source, output, *, origin=None, work_area=None):
     copper = load_copper(source, origin=origin, work_area=work_area)
     report = {
         'source': Path(source).name, 'source_sha256': copper.source_hash,
-        'units': 'mm', 'layer': 'top copper', 'mirrored': False,
+        'units': 'mm', 'layer': ','.join(copper.file_function) or 'unspecified', 'mirrored': False,
+        'file_polarity': copper.file_polarity, 'import_warnings': copper.warnings,
         'source_bounds': copper.source_bounds, 'translation': copper.translation,
-        'placed_bounds': copper.geometry.bounds, 'work_area': work_area,
+        'placed_bounds': copper.preview_geometry.bounds, 'work_area': work_area,
         'object_count': copper.object_count, 'copper_area_mm2': copper.geometry.area,
         'curve_tolerance_mm': TOLERANCE,
-        'note': 'Bounds describe copper, not the board outline. No laser paths generated.',
+        'note': 'Bounds describe the selected artwork. Source layer is not restricted. No laser paths generated.',
     }
     publish_artifacts({'copper.svg': preview_svg(copper, Path(source).name),
                        'import.json': json.dumps(report, indent=2) + '\n'}, output)
@@ -71,20 +72,20 @@ def export_copper(source, output, *, origin=None, work_area=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="PCB laser calibration and copper preview")
+    parser = argparse.ArgumentParser(description="PCB laser calibration and Gerber artwork preview")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser('ui', help='open the desktop application')
     calibration = commands.add_parser("calibrate", help="export a calibration pattern, SVG, and settings")
     calibration.add_argument("--config", required=True, type=Path)
     calibration.add_argument("--output", required=True, type=Path, help="new output directory (must not exist)")
-    preview = commands.add_parser('preview-gerber', help='import one top copper Gerber and export SVG')
+    preview = commands.add_parser('preview-gerber', help='import one Gerber artwork file and export SVG')
     preview.add_argument('--input', required=True, type=Path)
     preview.add_argument('--output', required=True, type=Path, help='new output directory')
     preview.add_argument('--origin', nargs=2, type=float, metavar=('X', 'Y'),
-                         help='place lower-left copper extent at X Y in mm; default preserves source coordinates')
+                         help='place lower-left artwork extent at X Y in mm; default preserves source coordinates')
     preview.add_argument('--work-area', nargs=2, type=float, metavar=('WIDTH', 'HEIGHT'),
                          help='validate placed copper within a positive work area in mm')
-    isolation = commands.add_parser('isolate', help='generate outline isolation paths from a top copper Gerber')
+    isolation = commands.add_parser('isolate', help='generate outline isolation paths around Gerber artwork')
     isolation.add_argument('--input', required=True, type=Path)
     isolation.add_argument('--config', required=True, type=Path)
     isolation.add_argument('--output', required=True, type=Path, help='new output directory')
@@ -107,7 +108,7 @@ def main(argv=None):
             return 0
         if args.command == 'preview-gerber':
             copper = export_copper(args.input, args.output, origin=args.origin, work_area=args.work_area)
-            print(f'Imported {copper.object_count} objects; copper preview exported to {args.output}')
+            print(f'Imported {copper.object_count} objects; Gerber preview exported to {args.output}')
             return 0
         job = export_job(args.config, args.output)
     except (ValueError, OSError) as error:
@@ -153,6 +154,8 @@ def build_isolation(source, config):
 def isolation_artifacts(source, copper, plan, settings):
     from .isolation import preview
     report = {'source': Path(source).name, 'source_sha256': copper.source_hash,
+              'file_function': copper.file_function, 'file_polarity': copper.file_polarity,
+              'import_warnings': copper.warnings,
               'source_bounds': copper.source_bounds, 'translation': copper.translation,
               'units': 'mm', 'mirrored': False, 'gcode_exported': not plan.issues,
               'issues': plan.issues, 'contours': plan.contour_count,

@@ -4,7 +4,7 @@ TraceCAM is a planned Python application for generating G-code from PCB artwork 
 
 The intended manufacturing process uses a copper-clad board coated with solder mask ink, laser processing of that coating, and subsequent etching with ferric chloride. Gerber copper-layer files are the intended artwork input.
 
-The command-line calibration generator exports GRBL 1.1 G-code, an SVG preview, and reproducible settings. A top-copper Gerber importer resolves copper geometry, and outline isolation generates spot-compensated laser paths with preview and GRBL export. The desktop interface provides interactive inspection, settings, diagnostics, calibration, and export around the same core. Physical calibration on the target machine is still required.
+The command-line calibration generator exports GRBL 1.1 G-code, an SVG preview, and reproducible settings. A Gerber importer resolves artwork geometry from the selected layer, and outline isolation generates spot-compensated laser paths with preview and GRBL export. The desktop interface provides interactive inspection, settings, diagnostics, calibration, and export around the same core. Physical calibration on the target machine is still required.
 
 ## Desktop application
 
@@ -17,15 +17,15 @@ From the project directory, install the desktop extra once and launch:
 
 If needed, create the environment first with `python -m venv .venv`. Installation also provides the `tracecam-ui` desktop entry point. The UI uses Qt for Python (PySide6, including its OpenGL modules); command-line operation does not require Qt. If upgrading an existing installation, rerun the install command above.
 
-1. Select **Open Gerber** to load your top copper. The application shows a copper preview immediately using the current placement settings.
+1. Select **Open Gerber** to load an artwork layer. Copper, solder mask, paste, legend and outline files are accepted without a required file-function attribute. The application shows the artwork using the current placement settings; review it to decide whether it is suitable for your intended job.
 2. Use the **Machine** and **Isolation** tabs to edit spot diameters, board dimensions, origin, contour count, offset, repetitions, feed, and power. **Load settings** accepts existing isolation/calibration configs or exported `settings.json`; **Save settings** writes the current validated settings. Repository launches load `examples/isolation.json` initially; installed copies without that file use illustrative defaults.
 3. Select **Generate isolation**. Computation runs in a background worker. Scroll over the drawing to zoom, drag to pan, and use **Fit** to see the full board. Toggle copper, burn footprint, exposure, travel, and problem layers independently. The cursor readout uses millimeters with +Y upward.
-4. Review the diagnostics below the viewer. Select a **Location** entry to zoom to an inaccessible boundary. Some topology or bounds errors have no localized geometry; the UI says so. Generation errors, including the movement limit, appear here too.
+4. Review the diagnostics below the viewer. Select a **Location** entry to zoom to an inaccessible boundary. Some topology or bounds errors have no localized geometry; the UI says so. Generation errors appear here too.
 5. **Export job** saves the generated snapshot to a new directory, including G-code only if validation passed. **Save diagnostic preview** writes preview/settings/report without G-code. Select a parent folder, then enter a new folder name; existing exports are never overwritten.
 
 Switch the operation selector to **Calibration** to edit feeds/powers and generate calibration samples without a Gerber. Its interactive preview numbers the samples; the exported SVG includes the per-sample settings legend.
 
-Changing any input marks the displayed geometry as stale and disables export until regeneration. Results finishing after a settings change are discarded. Export uses the generated snapshot; if a source file changes externally, reopen or regenerate to import the changes. Closing while a worker is active waits for that operation to finish. The UI preserves the same geometry checks, movement limit, and controller requirements as the CLI; it does not connect to or operate the laser.
+Changing any input marks the displayed geometry as stale and disables export until regeneration. Results finishing after a settings change are discarded. Export uses the generated snapshot; if a source file changes externally, reopen or regenerate to import the changes. Closing while a worker is active waits for that operation to finish. The UI preserves the same geometry checks and controller requirements as the CLI; it does not connect to or operate the laser.
 
 Desktop tests run headlessly as part of `python run_tests.py` when the UI extra is installed; otherwise they are skipped. Tests cover background completion, stale results, validation errors, holes/orientation, diagnostic navigation, calibration, and byte-equivalent UI/CLI isolation artifacts.
 
@@ -60,7 +60,7 @@ Copy and edit `examples/isolation.json` before use. Its board dimensions, spot s
 
 The first outline compensates for the axis-aligned elliptical laser spot. Additional outlines are offset from that compensated shape in physical millimeters: 0, `contour_offset`, twice `contour_offset`, and so on. The specified spacing is the same along X, Y, and diagonal edges, even with an elliptical spot. There is no automatic contour-count calculation from a target band width. Each level can contain many separate loops around pads, tracks, pours, and internal openings; loops can merge or disappear in tight spaces. Sharp inside corners retain a small rounded ink remnant because a finite spot cannot reach their tips.
 
-For example, `contour_count: 3`, `contour_offset: 0.005`, and `passes: 1` generates the first compensated outline plus outlines 0.005 mm and 0.010 mm farther into the non-copper area, burning each once. `passes: 2` repeats every outline in place. To make a continuous cleared band, choose an offset smaller than the measured spot's narrower diameter; larger offsets intentionally leave ink between bands. The example config uses five contours at 0.01 mm spacing and preserves the configured 0.02 × 0.01 mm spot.
+For example, `contour_count: 3`, `contour_offset: 0.005`, and `passes: 1` generates the first compensated outline plus outlines 0.005 mm and 0.010 mm farther into the non-copper area, burning each once. `passes: 2` repeats every outline in place. To make a continuous cleared band, choose an offset smaller than the measured spot's narrower diameter; larger offsets intentionally leave ink between bands. The example config uses five contours at 0.01 mm spacing and preserves the configured 0.02 Ã— 0.01 mm spot.
 
 Older isolation configs must replace `isolation_width` and `overlap` with `contour_count` and `contour_offset`. The loader reports a migration error for the old fields. Existing exported files are unchanged.
 
@@ -70,9 +70,9 @@ Successful exports publish `isolation.svg`, `isolation.gcode`, `settings.json`, 
 
 If a first offset merges separate copper islands, eliminates internal openings, or leaves inaccessible recesses beyond ordinary inside-corner rounding, the command flags isolation as incomplete. If a burn footprint leaves the board/work area or approaches protected copper too closely, export is also blocked. It writes the diagnostic SVG, settings, and report, **omits G-code**, and returns exit status 2. It does not clip loops or silently skip inaccessible gaps. Magenta marks detected inaccessible boundary sections; a topology-change diagnostic may also occur without a magenta section. Invalid input/configuration fails before publishing any output.
 
-The real reference board still triggers inaccessible-boundary diagnostics with the example 0.02 × 0.01 mm spot. Inspect the preview and use actual measured machine settings; do not reduce the configured spot size just to bypass the check. For a simple software-only successful export, use `tests/fixtures/copper-simple.gbr` with the same example config. These geometry checks are not a netlist connectivity check or a physical etching guarantee. Jobs are limited to 100 offset contours and 100,000 movements.
+The real reference board still triggers inaccessible-boundary diagnostics with the example 0.02 Ã— 0.01 mm spot. Inspect the preview and use actual measured machine settings; do not reduce the configured spot size just to bypass the check. For a simple software-only successful export, use `tests/fixtures/copper-simple.gbr` with the same example config. These geometry checks are not a netlist connectivity check or a physical etching guarantee. Jobs are limited to 100 offset contours; there is no fixed movement-count cap.
 
-## Preview a top copper Gerber
+## Preview a Gerber artwork file
 
 Install the optional import dependencies into a virtual environment (Python 3.10+):
 
@@ -82,21 +82,26 @@ python -m venv .venv
 .\.venv\Scripts\python -m tracecam preview-gerber --input "examples/gerber/PCB_Project-Top Layer.gbr" --output output/top-copper-001 --origin 5 5 --work-area 100 100
 ```
 
-Open `output/top-copper-001/copper.svg` in a browser. Brown is copper to preserve, white is empty space. The preview shows copper dimensions and coordinate ranges, with +X right and +Y up. It preserves orientation and does not mirror the input. These dimensions describe the copper extent, **not the board outline**.
+Open `output/top-copper-001/copper.svg` in a browser. Brown is the selected artwork and white is empty space. The preview shows artwork dimensions and coordinate ranges, with +X right and +Y up. Source transforms are honored; no additional bottom-layer mirroring is applied. Isolation treats the filled artwork as the area to preserve, regardless of the file's layer label. Decide whether that interpretation is appropriate by reviewing the preview. The `copper.svg` filename is retained for compatibility.
 
-The example imports 100 pads, 143 straight track segments, and one filled region, with a copper extent of approximately 24 by 34 mm. Only the top layer is read. `--origin X Y` translates the lower-left copper extent to those millimeter coordinates; omitting it preserves the source coordinates, including negative values. Optional `--work-area WIDTH HEIGHT` rejects copper outside X=0..WIDTH, Y=0..HEIGHT. It does not clip artwork or define a manufacturing board boundary.
+The example imports 100 pads, 143 straight track segments, and one filled region, with an artwork extent of approximately 24 by 34 mm. One selected file is read at a time. `--origin X Y` translates the lower-left artwork extent to those millimeter coordinates; omitting it preserves source coordinates, including negative values. Optional `--work-area WIDTH HEIGHT` rejects artwork outside X=0..WIDTH, Y=0..HEIGHT. It does not clip artwork or define a manufacturing board boundary.
 
 The output directory must be new. `copper.svg` and `import.json` are published together; the report records the source SHA-256, original and placed bounds, translation, object count, copper area, and curve tolerance. The source file is unchanged. This command produces artwork geometry only; use `isolate` for outline laser paths and PCB G-code.
 
-The first supported subset is deliberately narrow:
+Supported Gerber features:
 
-- Explicit X2 `FileFunction,Copper,L1,Top` metadata, positive file polarity, absolute leading-zero-omitted coordinates, and explicit mm or inch units (converted to mm).
-- Solid rectangular/circular pad flashes, straight tracks with circular apertures, and closed straight-sided regions including cut-ins. Dark and clear operations are composed in file order.
-- Metadata attributes are accepted. Arcs, aperture macros, aperture holes, rectangular-aperture tracks, step-and-repeat, and artwork transforms are rejected. Unsupported syntax and parser warnings cause an error rather than dropping artwork.
+- Embedded-aperture Gerber with or without X2 attributes, any file-function/layer label, mm or inch units, absolute/incremental coordinates, and leading/trailing zero suppression.
+- Circular, rectangular, obround and polygon pads; aperture holes, macros and aperture blocks; straight and circular-arc tracks; straight/curved filled regions and cut-ins.
+- Dark/clear operations composed in order. Aperture holes are transparent within the aperture, preserving artwork underneath. Step-and-repeat includes complete objects and regions in each instance.
+- Aperture mirroring, rotation and scaling (`LM`, `LR`, `LS`), and legacy image transforms. Recoverable parser notes are shown in the UI and recorded in JSON reports.
+- X2 `FilePolarity` is reported as metadata, without changing the drawn image based on the physical layer's meaning. Legacy `IPNEG` images are complemented within the artwork's bounding rectangle, with an explicit import note.
+- Zero-width outlines are displayed in the **Outlines** preview layer. They have no material area; isolation requests containing them report that filled shapes or strokes with a width are required.
 
-Circles and round track ends are approximated with polygons with a maximum radial error of 0.001 mm. Region cut-ins are resolved with even/odd filling. This preview tolerance is not a manufacturing accuracy guarantee.
+The file extension and top/bottom designation do not restrict import. This does not guarantee every historical Gerber dialect: malformed/truncated files, unknown commands, external include files, missing aperture definitions and nested aperture-block definitions still produce explicit errors. Legacy RS-274-D files requiring an external aperture table and Excellon drill files are not supported. No unsupported drawing command is deliberately ignored. No layer is automatically judged suitable for PCB isolation from its metadata.
 
-Parser evaluation: [Gerbonara](https://gerbolyze.gitlab.io/gerbonara/) provides unit-aware pad, line, and region objects and reads this KiCad fixture successfully. Version 1.6.3 is pinned and is Apache-2.0 licensed. [Shapely](https://shapely.readthedocs.io/en/stable/) (BSD-3-Clause) provides geometry composition and polygon validation. The adapter lives in `tracecam/gerber.py`; the syntax gate limits the larger parser feature set to the tested subset. Calibration remains usable without these optional dependencies.
+Curves are approximated with a 0.001 mm target tolerance, accounting for image and aperture scaling. Region cut-ins are resolved with even/odd filling. This preview tolerance is not a manufacturing accuracy guarantee.
+
+Parser implementation: [Gerbonara](https://gerbolyze.gitlab.io/gerbonara/) provides unit-aware objects. Version 1.6.3 is pinned and Apache-2.0 licensed. `tracecam/gerber_parser.py` extends it for aperture transforms/blocks, incremental coordinates and correct repeat-block capture; `tracecam/gerber.py` converts and composes the geometry. [Shapely](https://shapely.readthedocs.io/en/stable/) (BSD-3-Clause) provides geometry composition and polygon validation. Calibration remains usable without these optional dependencies.
 
 Run all tests after installing the extra:
 
@@ -143,7 +148,7 @@ The preview and G-code share movement data and four-decimal coordinate precision
 
 Set `laser_spot_x` and `laser_spot_y` from measured burn marks. The example uses illustrative diameters of 0.2 mm along X and 0.1 mm along Y. Horizontal lines help measure the Y diameter; vertical lines help measure the X diameter. The footprint is a geometric estimate: actual marks can vary with material, focus, speed, and power. Rotated ellipses are not yet supported.
 
-Hatch spacing remains explicit so you can test different overlaps; for the current horizontal hatching, compare spacing with `laser_spot_y`. The generator does not automatically compensate centerlines or change spacing based on spot size. Passes overlap in the preview. Exports are limited to 100,000 movements to reject excessively large patterns.
+Hatch spacing remains explicit so you can test different overlaps; for the current horizontal hatching, compare spacing with `laser_spot_y`. The generator does not automatically compensate centerlines or change spacing based on spot size. Passes overlap in the preview. There is no fixed movement-count or hatch-line-count cap.
 
 Older configuration files need the four new required machine fields: `max_travel_x`, `max_travel_y`, `laser_spot_x`, and `laser_spot_y`. Add actual values for your setup before regenerating; existing exported files are not modified.
 

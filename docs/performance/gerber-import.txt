@@ -1,0 +1,42 @@
+Complex Gerber import investigation - 2026-11-26
+
+Input: EVSE_potencia.GTL, 608,164 bytes, 6,509 objects.
+Measured locally on the development computer. Source artwork remains outside
+the repository. Raw profiling outputs are in output/evse-import-before and
+output/evse-import-after (ignored generated files).
+
+Cause
+The importer repeatedly unioned individual objects into the accumulated image.
+The original import was stopped after 90.01 seconds, with only 3,621 shape
+calls reached. Its profile spent 82.90 seconds in union and 4.68 seconds in
+difference. Parsing alone, measured without cProfile, took 0.23 seconds.
+This was geometry composition, not a GPU rendering bottleneck.
+
+Change
+Union consecutive objects of the same polarity in chunks of 1,024 and combine
+those chunks spatially. Apply the resulting dark/clear runs in source order.
+Keep zero-width outlines separate and preserve aperture-local holes. Skip
+identity transforms and unnecessary unions with empty outlines. Curve tolerance
+remains 0.001 mm; no artwork simplification was introduced.
+
+Results (single runs, not statistical averages)
+Original profiled import: >90 seconds, incomplete.
+Optimized profiled import: 3.38 seconds, all 6,509 objects.
+Subsequent CPU painter-path preparation: 0.016 seconds, 36,827 elements.
+Subsequent GPU mesh preparation: 0.191 seconds, 875,112 bytes.
+Complete UI GPU preview worker without cProfile: 2.43 seconds, using
+examples/isolation.json. This includes import and preview preparation, not
+window startup, GPU upload, or presentation of the first frame.
+Imported artwork bounds: (0.5, 0.5) to (179.5, 164.5) mm.
+
+Validation
+65 tests passed. A new regression compares batched composition with sequential
+operations across the chunk boundary, overlapping clear areas, later redraws,
+and zero-width outlines. Existing tests cover holes, macros, regions,
+transforms, and CPU/GPU previews. No full sequential reference geometry was
+generated for this external board; its baseline run was deliberately bounded.
+
+Reproduce profiling:
+.venv\Scripts\python tools/profile_import.py "PATH_TO_GERBER" --output output/import-profile --timeout 90
+The timeout is checked between shape conversions, not during native GEOS calls.
+Isolation generation performance is outside the scope of these measurements.

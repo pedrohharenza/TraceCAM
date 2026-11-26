@@ -82,12 +82,23 @@ class CalibrationTests(unittest.TestCase):
         cases = [dict(speeds=[]), dict(powers=[1001]), dict(speeds=[float("nan")]),
                  dict(powers=[float("inf")]), dict(passes=True), dict(passes=0),
                  dict(origin_x=-1), dict(origin_y=99), dict(hatch_spacing=0),
-                 dict(hatch_spacing=6), dict(passes=100000), dict(speeds=[0.000001])]
+                 dict(hatch_spacing=6), dict(passes=1.5), dict(speeds=[0.000001])]
         for changes in cases:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 generate(self.machine, Calibration(**(self.settings | changes)))
         with self.assertRaises(ValueError):
             replace(self.machine, controller="unknown")
+
+    def test_large_calibration_has_no_movement_or_hatch_count_cap(self):
+        machine = replace(self.machine, width=200, height=200, max_travel_x=200, max_travel_y=200)
+        for size, passes, expected in ((5, 11, 110066), (101, 1, 202006)):
+            with self.subTest(size=size, passes=passes):
+                settings = Calibration(**(self.settings | dict(speeds=[300], powers=[100],
+                                       square_size=size, hatch_spacing=.001, passes=passes)))
+                job = generate(machine, settings)
+                self.assertEqual(len(job.moves), expected)
+                self.assertGreater(len(job.moves), 100_000)
+                self.assertEqual(sum(line.startswith(('G0 ', 'G1 ')) for line in gcode(job).splitlines()), expected)
 
     def test_machine_travel_and_spot_validation(self):
         for changes in (dict(max_travel_x=99), dict(max_travel_y=99),

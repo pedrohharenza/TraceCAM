@@ -99,6 +99,19 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(path.contains(QPointF(4, -4)))
         self.assertFalse(path.contains(QPointF(2, 2)))
 
+    def test_arbitrary_layer_and_zero_width_preview(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'outline.gko'
+            path.write_text('%TF.FileFunction,Profile,NP*%\n%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0*%\nD10*\nX0Y0D02*\nX10000000Y0D01*\nM02*\n', encoding='utf-8')
+            for gpu in (False, True):
+                result = prepare(path, self.config, 'preview', gpu=gpu)
+                self.assertIn('Profile, NP', result['summary'])
+                self.assertIn('Outlines', result['layers'])
+                self.assertGreater(result['layers']['Outlines'].elementCount(), 1)
+                self.assertNotIn('gpu_error', result)
+            with self.assertRaisesRegex(ValueError, 'zero-width'):
+                prepare(path, self.config, 'isolation')
+
     def test_connected_exposure_paths_do_not_bridge_travel(self):
         from tracecam.core import Machine, MotionJob, Travel, Expose
         from tracecam.ui import motion_paths

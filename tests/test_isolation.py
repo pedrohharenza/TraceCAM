@@ -20,6 +20,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class IsolationTests(unittest.TestCase):
+    def test_pre_simplified_offsets_preserve_precision_and_features(self):
+        from tracecam.isolation import _contours, CONTOUR_TOLERANCE, RESOLUTION, polygons
+        shapes = [
+            Point(10, 10).buffer(3, quad_segs=128).difference(Point(10, 10).buffer(1, quad_segs=128)),
+            box(1, 1, 5, 5).union(box(5.1, 1, 9, 5)),
+            box(1, 1, 9, 9).difference(box(4, 4, 4.02, 8)),
+        ]
+        for geometry in shapes:
+            first = geometry.buffer(.02, quad_segs=RESOLUTION)
+            original = first.wkb
+            actual = list(_contours(first, 5, .01))
+            for lane, contour in enumerate(actual):
+                raw = first if lane == 0 else first.buffer(lane*.01, quad_segs=RESOLUTION)
+                baseline = raw.simplify(CONTOUR_TOLERANCE, preserve_topology=True).normalize()
+                self.assertTrue(contour.is_valid)
+                self.assertEqual(len(list(polygons(contour))), len(list(polygons(baseline))))
+                self.assertEqual(sum(len(p.interiors) for p in polygons(contour)),
+                                 sum(len(p.interiors) for p in polygons(baseline)))
+                self.assertLessEqual(contour.boundary.hausdorff_distance(raw.boundary),
+                                     CONTOUR_TOLERANCE+1e-9)
+                if lane == 0:
+                    self.assertEqual(contour.wkb, baseline.wkb)
+            self.assertEqual(first.wkb, original)
+
     def setUp(self):
         self.machine = Machine('grbl-1.1', 50, 50, 1000, 'M4', 50, 50, 0.2, 0.1)
         self.settings = Isolation(0, 0, 40, 40, 5, 5, 600, 200, 1, 0.05)
@@ -75,6 +99,13 @@ class IsolationTests(unittest.TestCase):
                 self.assertAlmostEqual(a.bounds[axis] - b.bounds[axis], 0.05, places=4)
             for axis in (2, 3):
                 self.assertAlmostEqual(b.bounds[axis] - a.bounds[axis], 0.05, places=4)
+
+    def test_large_isolation_job_exports_without_movement_cap(self):
+        plan = self.plan(contour_count=10, passes=100)
+        self.assertFalse(plan.issues)
+        self.assertGreater(len(plan.job.moves), 100_000)
+        motion_count = sum(line.startswith(('G0 ', 'G1 ')) for line in gcode(plan.job).splitlines())
+        self.assertEqual(motion_count, len(plan.job.moves))
 
     def test_offset_for_diagonals_and_holes(self):
         from shapely.affinity import rotate

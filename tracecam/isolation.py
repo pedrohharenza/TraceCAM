@@ -11,7 +11,19 @@ from .core import Expose, MotionJob, Travel, number, validate_moves
 from .gerber import TOLERANCE
 
 RESOLUTION = 64
-MAX_MOVES = 100_000
+CONTOUR_TOLERANCE = 0.000025
+
+
+def _contours(first_world, count, offset):
+    """Share a simplified offset source without increasing the error budget."""
+    yield first_world.simplify(CONTOUR_TOLERANCE, preserve_topology=True).normalize()
+    if count > 1:
+        # Split the existing allowance between source and final simplification.
+        # Always offset this same source, never accumulate error lane by lane.
+        source = first_world.simplify(CONTOUR_TOLERANCE/5, preserve_topology=True)
+        for lane in range(1, count):
+            yield source.buffer(lane*offset, quad_segs=RESOLUTION).simplify(
+                CONTOUR_TOLERANCE*4/5, preserve_topology=True).normalize()
 
 
 @dataclass(frozen=True)
@@ -59,6 +71,8 @@ def polygons(geometry):
 
 def generate_isolation(copper, machine, settings):
     s = settings
+    if copper.outlines is not None and not copper.outlines.is_empty:
+        raise ValueError('Artwork contains zero-width outlines. Preview is available, but isolation requires filled shapes or strokes with a width.')
     if s.power > machine.max_power:
         raise ValueError('isolation power exceeds machine max_power')
     board = box(s.board_x, s.board_y, s.board_x + s.board_width, s.board_y + s.board_height)
@@ -78,15 +92,9 @@ def generate_isolation(copper, machine, settings):
     first_world = scale(first_expansion, xfact=rx, yfact=ry, origin=(0, 0))
     paths, normalized_paths, first_paths, moves = [], [], [], []
     issues = []
-    for lane in range(lanes):
-        # Offset in physical millimeters AFTER elliptical compensation, so the
-        # requested spacing is the same on X, Y and diagonal boundaries.
-        expanded = (first_world if lane == 0 else first_world.buffer(
-            lane * s.contour_offset, quad_segs=RESOLUTION))
-        # Buffering an already polygonized curve creates redundant vertices.
-        # Keep deviation below one quarter of the 0.0001 mm export grid; the
-        # existing clearance margin and post-rounding distance checks cover it.
-        expanded = expanded.simplify(0.000025, preserve_topology=True).normalize()
+    for lane, expanded in enumerate(_contours(first_world, lanes, s.contour_offset)):
+        # Offsets and simplification are in physical millimeters after elliptical
+        # compensation. Recheck clearance after rounding exported coordinates.
         rings = [ring for poly in polygons(expanded) for ring in (poly.exterior, *poly.interiors)]
         for ring in rings:
             coords = []
@@ -109,8 +117,6 @@ def generate_isolation(copper, machine, settings):
             normalized_paths.append(norm_line)
             if lane == 0:
                 first_paths.append(norm_line)
-            if len(moves) + len(coords) * s.passes > MAX_MOVES:
-                raise ValueError('isolation exceeds 100000 movements; reduce contours or passes')
             for _ in range(s.passes):
                 moves.append(Travel(*coords[0]))
                 moves.extend(Expose(x, y, s.feed, s.power) for x, y in coords[1:])

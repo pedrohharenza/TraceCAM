@@ -14,20 +14,55 @@ class Mesh:
     count: int
     bounds: tuple
     lines: bool = False
+    levels: tuple = ()
 
 
-def fill_mesh(geometry):
+def _fill_parts(geometry, vertex_limit=4096, depth=0):
+    """Clip complex polygons into disjoint spatial pieces before triangulation."""
+    from shapely import get_num_coordinates
+    from shapely.geometry import box
+    if geometry.is_empty:
+        return
+    if geometry.geom_type != 'Polygon':
+        if hasattr(geometry, 'geoms'):
+            for part in geometry.geoms:
+                yield from _fill_parts(part, vertex_limit, depth)
+        return
+    if vertex_limit is None or get_num_coordinates(geometry) <= vertex_limit or depth >= 16:
+        yield geometry
+        return
+    x0, y0, x1, y1 = geometry.bounds
+    if x1-x0 >= y1-y0:
+        mid = (x0+x1)/2
+        if not x0 < mid < x1:
+            yield geometry
+            return
+        cells = (box(x0, y0, mid, y1), box(mid, y0, x1, y1))
+    else:
+        mid = (y0+y1)/2
+        if not y0 < mid < y1:
+            yield geometry
+            return
+        cells = (box(x0, y0, x1, mid), box(x0, mid, x1, y1))
+    for cell in cells:
+        yield from _fill_parts(geometry.intersection(cell), vertex_limit, depth+1)
+
+
+def fill_mesh(geometry, *, vertex_limit=4096):
     """Constrained triangles preserve polygon boundaries and interior holes."""
     from shapely import constrained_delaunay_triangles, get_coordinates, is_valid, make_valid
     # Buffer unions can contain touching rings. Repair only this display copy;
     # never modify the original manufacturing geometry or its validation.
     if not is_valid(geometry):
         geometry = make_valid(geometry)
-    triangles = constrained_delaunay_triangles(geometry)
-    coordinates = get_coordinates(triangles)
-    if not len(coordinates):
+    chunks = []
+    for part in _fill_parts(geometry, vertex_limit):
+        coordinates = get_coordinates(constrained_delaunay_triangles(part))
+        if len(coordinates):
+            chunks.append(coordinates.reshape(-1, 4, 2)[:, :3].reshape(-1, 2))
+    if not chunks:
         return Mesh(b'', 0, (0, 0, 0, 0))
-    vertices = coordinates.reshape(-1, 4, 2)[:, :3].reshape(-1, 2).copy()
+    vertices = np.concatenate(chunks)
     vertices[:, 1] *= -1
     return mesh_from_vertices(vertices)
 
@@ -39,21 +74,61 @@ def mesh_from_vertices(vertices, lines=False):
                 (*lower, *upper), lines)
 
 
-def line_mesh(path):
+def line_mesh(path, *, lod=False):
     """Independent screen-width capsules; travel moves never join subpaths."""
     segments = []
+    paths, current_path = [], []
     previous = None
     for index in range(path.elementCount()):
         element = path.elementAt(index)
         current = (element.x, element.y)
         if previous is not None and element.isLineTo() and current != previous:
             segments.append((*previous, *current))
+            current_path.append(current)
+        elif element.isMoveTo():
+            if len(current_path) > 1:
+                paths.append(current_path)
+            current_path = [current]
         previous = current
+    if len(current_path) > 1:
+        paths.append(current_path)
+    mesh = _segment_mesh(segments)
+    if lod and segments:
+        from shapely.geometry import LineString
+        from shapely import simplify
+        from dataclasses import replace
+        curves = [LineString(points) for points in paths]
+        levels = []
+        previous_count = mesh.count
+        for tolerance in (.002, .008, .032, .128, .512, 2.048):
+            reduced = []
+            for curve in simplify(curves, tolerance, preserve_topology=True):
+                coords = list(curve.coords)
+                reduced.extend((*a, *b) for a, b in zip(coords, coords[1:]) if a != b)
+            # Avoid storing nearly identical copies at adjacent zoom levels.
+            if len(reduced)*6 < previous_count*.8:
+                level = _segment_mesh(reduced)
+                levels.append((tolerance, level))
+                previous_count = level.count
+        mesh = replace(mesh, levels=tuple(levels))
+    return mesh
+
+
+def _segment_mesh(segments):
     if not segments:
         return Mesh(b'', 0, (0, 0, 0, 0), True)
     endpoints = np.repeat(np.asarray(segments), 6, axis=0)
     corners = np.tile([(0, -1), (1, -1), (1, 1), (0, -1), (1, 1), (0, 1)], (len(segments), 1))
     return mesh_from_vertices(np.column_stack((endpoints, corners)), True)
+
+
+def select_line_detail(mesh, pixels_per_unit):
+    """Keep simplification error below half a physical screen pixel."""
+    selected, index = mesh, 0
+    for index_candidate, (tolerance, level) in enumerate(mesh.levels, 1):
+        if tolerance * pixels_per_unit <= .5:
+            selected, index = level, index_candidate
+    return selected, index
 
 
 FILL_VERTEX = """
@@ -232,4 +307,8 @@ class GPUItem(QGraphicsItem):
         return QRectF(x0, y0, x1-x0, y1-y0).adjusted(-.001, -.001, .001, .001)
 
     def paint(self, painter, option, widget=None):
-        self.viewport.draw_mesh(self.mesh, id(self), painter, self.color, self.width, self.dashed)
+        transform = painter.worldTransform()
+        scale = max(abs(transform.m11())+abs(transform.m21()),
+                    abs(transform.m12())+abs(transform.m22()))
+        mesh, level = select_line_detail(self.mesh, scale*self.viewport.devicePixelRatioF())
+        self.viewport.draw_mesh(mesh, (id(self), level), painter, self.color, self.width, self.dashed)

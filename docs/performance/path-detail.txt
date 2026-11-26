@@ -1,0 +1,48 @@
+Zoom-dependent exposure path rendering - 2026-11-26
+
+Behavior
+GPU exposure paths use precomputed simplified meshes. The coarsest level with
+at most 0.5 physical pixel geometric deviation is selected from the current
+view scale and device pixel ratio. Full detail returns automatically at close
+zoom. Subpaths are simplified independently to avoid drawing travel bridges;
+closed contours retain topology. This is display-only: original QPainterPaths,
+laser movements, validation, exported files and CPU fallback are unchanged.
+GPU buffers are cached separately per detail level and released with the job.
+
+Native GPU measurement
+tools/profile_path_lod.py, EVSE_potencia.GTL, same five-contour settings as the
+isolation profile. A 1000 x 700 preview with only Exposure visible isolates the
+changed layer. Three warm-up frames per case, followed by twelve small pans.
+Frame measurements include repaint, event processing and glFinish. Both cases
+use the identical generated path; baseline disables its optional detail levels.
+Fit scale: 5.271 physical pixels/mm; selected tolerance: 0.032 mm (0.169 pixel).
+
+                      Full detail      Automatic detail
+Rendered segments        652,756                62,909
+Median frame time        80.14 ms              16.69 ms
+
+About 4.8 times faster in this exposure-only test. This is not a claim for
+all layers together, all zoom levels, or all GPUs. Results are from one run;
+raw samples and driver identifier are in path-detail.json.
+
+Tradeoffs
+Preparing the full line mesh and all six detail levels took 5.75 s. The previous
+full mesh alone took about 1.18 s in the earlier pipeline measurement. Detail
+levels consume about 61.2 MB of additional CPU vertex data for this board; GPU
+copies are allocated only when a level is displayed. The original full mesh
+remains available. This trades some initial preparation and memory for much
+faster interaction; no geometry rebuilding occurs while panning or zooming.
+Closely spaced parallel contours remain distinct geometry, even when subpixel;
+this change reduces their segment detail rather than removing contours.
+
+Validation
+67 unit/UI tests passed. New checks measure simplified-path deviation, verify
+the screen-space threshold and restoration of full detail at high zoom, and
+ensure separate loops do not gain connecting segments. Existing tests compare
+CPU/GPU exports and diagnostics. The real-board native benchmark completed
+without renderer errors.
+
+Reproduce:
+.venv\Scripts\python tools/profile_path_lod.py "PATH_TO_GTL" --output output/path-detail.json
+This opens a temporary native GPU window and enlarges only benchmark board
+bounds to fit the artwork with a 1 mm margin; saved app settings are untouched.
