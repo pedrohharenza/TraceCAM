@@ -1,0 +1,77 @@
+Complex-board isolation profile - 2026-11-26
+
+Scope and reproduction
+Input: EVSE_potencia.GTL, 6,509 objects.
+SHA256: 888e417e805bc4f16b386c0b3de063bfbe43325758be74bb171e0ed2513f4bdd
+Python 3.12.10; Shapely 2.2.0; current development computer.
+Uses examples/isolation.json: 5 contours, 0.01 mm spacing, 1 repetition,
+0.02 x 0.01 mm elliptical laser spot. Artwork origin remains (5, 5).
+Only board bounds are adjusted to fit: (4, 4), width 181, height 166 mm.
+These are benchmark settings, not a claim about the user's current UI settings.
+
+.venv\Scripts\python tools/profile_isolation.py "PATH_TO_GERBER" --fit-board --output output/evse-isolation-profile
+Add --no-profile and use a different output directory for wall-clock validation.
+No machine commands are exported or executed. Application behavior is unchanged.
+
+Profiled isolation breakdown
+Total isolation: 48.47 seconds; 3,335 loops; 656,091 movements.
+14.08 s: four additional contour offsets (isolation.py:85).
+ 8.32 s: 3,335 contour-to-whole-artwork clearance distances (line 103).
+ 7.22 s: five topology-preserving simplifications (line 90).
+ 6.56 s: buffering all paths into the burn footprint (line 134).
+ 4.93 s: movement validation (line 138, core.py:145).
+ 2.51 s: reachable-boundary buffer for gap checks (line 123).
+ 0.50 s: initial elliptical offset (line 77).
+ 0.41 s: the two path unions combined (lines 123 and 134).
+Remaining time includes coordinate rounding, motion construction, and other
+geometry operations. Numbers include cProfile and timing-wrapper overhead;
+Python-heavy operations such as movement validation are particularly affected.
+
+Other stages in the initial run (not under cProfile)
+Import: 2.08 s. CPU preview paths: 0.85 s. Export artifacts: 3.58 s.
+GPU mesh preparation: 21.96 s. SVG generated in memory: 64,466,586 bytes.
+The preview worker constructs export artifacts before displaying its result.
+GPU preparation here means CPU work to build meshes, not drawing on the GPU.
+Window startup, GPU upload, actual frame rendering, and isolation machining time
+are excluded. Measurements are single runs, not statistical distributions.
+
+Wall-clock validation without cProfile
+Import: 2.11 s; isolation: 43.94 s; preview paths: 1.01 s;
+export artifacts: 3.84 s; GPU mesh preparation: 21.76 s.
+Sum of measured stages: 72.65 s. Same loop/movement counts and diagnostic.
+GPU mesh breakdown: burn footprint 20.41 s, exposure lines 1.16 s,
+copper 0.17 s; other layers together below 0.02 s. No GPU preparation error.
+Burn footprint mesh: 20,403,336 bytes. Exposure mesh: 93,996,864 bytes.
+Thus the filled footprint is the dominant mesh preparation target, while
+exposure lines are the larger mesh-memory consumer. This measures the complete
+fill_mesh operation; repair and triangulation were not timed individually.
+It does not establish that the physical GPU itself is slow.
+
+Findings and next optimization experiments
+1. Contour offsets and simplification dominate isolation together (21.31 s).
+   Investigate redundant vertices in the already-buffered first contour before
+   creating later offsets. Any simplification change must retain the established
+   geometric error budget and pass post-rounding clearance checks. Faster runtime
+   and geometric equivalence must be measured; no speedup is assumed here.
+2. Spatially index copper boundary segments for clearance checks, so each contour
+   checks nearby boundaries rather than repeatedly comparing with the full board.
+   Preserve exact threshold and intersection/containment behavior.
+3. Optimize burn-footprint display mesh preparation independently of the routing
+   geometry. Consider spatial partitioning or rendering swept path segments;
+   preserve the physical footprint and avoid overlap/transparency artifacts.
+4. Generate large SVG/export strings on export request instead of during every
+   preview calculation. This removes unnecessary initial work and memory usage.
+The import-style union optimization is not the main opportunity here: path
+unions account for only about 0.41 s in this profile. Removing safety checks is
+not needed to pursue these optimizations.
+
+Result validity
+The routine completed but reported inaccessible copper boundaries for this spot
+size (narrow gaps or internal cutouts); G-code export remains blocked. This is
+separate from the performance finding. No production optimization was made in
+this investigation. The profiling tool was exercised against the real board.
+Raw JSON and cProfile data are under output/evse-isolation-profile; wall-time
+validation is under output/evse-isolation-wall-time. Generated output is ignored
+by Git; this report and the profiling script remain uncommitted.
+Small raw result snapshots are also saved alongside this report as
+isolation-profile.json and isolation-wall-time.json.

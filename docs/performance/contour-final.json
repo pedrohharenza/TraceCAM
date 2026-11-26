@@ -1,0 +1,35 @@
+{
+  "source_sha256": "888e417e805bc4f16b386c0b3de063bfbe43325758be74bb171e0ed2513f4bdd",
+  "settings": {
+    "board_x": 4.0,
+    "board_y": 4.0,
+    "board_width": 181.0,
+    "board_height": 166.0,
+    "origin_x": 5,
+    "origin_y": 5,
+    "feed": 600,
+    "power": 200,
+    "contour_count": 5,
+    "contour_offset": 0.01,
+    "passes": 1
+  },
+  "cases": {
+    "after": {
+      "contours_s": 10.690786800005299,
+      "vertices": [
+        89514,
+        124984,
+        147943,
+        163907,
+        179229
+      ],
+      "isolation_s": 35.71692790000088,
+      "loops": 3335,
+      "movements": 705577,
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ],
+      "inaccessible_sha256": "a6b3f69de6cf8043d91d1918ade94cd83f6e54060d3605aa0f8a91a89ea724fa"
+    }
+  }
+}

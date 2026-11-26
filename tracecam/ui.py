@@ -49,7 +49,7 @@ LABELS = {
     'powers': 'Powers (S, comma separated)', 'square_size': 'Square size (mm)',
     'gap': 'Gap (mm)', 'hatch_spacing': 'Hatch spacing (mm)',
 }
-COLORS = {'Board': '#76889a', 'Copper': '#bb7b42', 'Burn footprint': '#eeb252',
+COLORS = {'Board': '#76889a', 'Copper': '#bb7b42', 'Outlines': '#bb7b42', 'Burn footprint': '#eeb252',
           'Exposure': '#db3e3e', 'Travel': '#548bc4', 'Problems': '#e52fca'}
 
 
@@ -77,6 +77,9 @@ def painter_path(geometry):
                 ring(hole.coords, True)
         elif shape.geom_type in ('LineString', 'LinearRing'):
             ring(shape.coords)
+        elif shape.geom_type == 'Point':
+            path.moveTo(shape.x-.001, -shape.y)
+            path.lineTo(shape.x+.001, -shape.y)
         elif hasattr(shape, 'geoms'):
             for child in shape.geoms:
                 add(child)
@@ -344,8 +347,10 @@ def gpu_display(result, geometries):
     """Prepare immutable GPU data in the worker, retaining CPU fallback paths."""
     try:
         from .gpu import fill_mesh, line_mesh
-        result['gpu_meshes'] = {name: fill_mesh(geometries[name]) if name in geometries else line_mesh(path)
-                                for name, path in result['layers'].items()}
+        result['gpu_meshes'] = {
+            name: fill_mesh(geometries[name]) if name in geometries
+            else line_mesh(path, lod=True) if name == 'Exposure' else line_mesh(path)
+            for name, path in result['layers'].items()}
     except Exception as error:
         result['gpu_error'] = str(error)
     return result
@@ -360,7 +365,10 @@ def prepare(source, config, operation, gpu=False):
                     settings.board_y + settings.board_height)
         result = dict(layers={'Board': painter_path(board), 'Copper': painter_path(copper.geometry)},
                     artifacts={}, issues=[], regions=[], ready=False,
-                    summary=f'{copper.object_count} Gerber objects • Copper preview only; generate isolation to validate.')
+                    import_warnings=list(copper.warnings),
+                    summary=f'{copper.object_count} Gerber objects • {", ".join(copper.file_function) or "Unspecified layer"} • {copper.file_polarity} • Review artwork before generating isolation.')
+        if copper.outlines is not None and not copper.outlines.is_empty:
+            result['layers']['Outlines'] = painter_path(copper.outlines)
         return gpu_display(result, {'Copper': copper.geometry}) if gpu else result
     if operation == 'isolation':
         copper, plan, settings = build_isolation(source, config)
@@ -370,6 +378,7 @@ def prepare(source, config, operation, gpu=False):
         result = dict(layers=layers, artifacts=isolation_artifacts(source, copper, plan, settings),
                     footprint_tiles=() if gpu else footprint_tiles(plan.footprint, layers['Burn footprint']),
                     issues=list(plan.issues), regions=problem_regions(plan.inaccessible), ready=not plan.issues,
+                    import_warnings=list(copper.warnings),
                     summary=f'{plan.contour_count} contour levels • {len(plan.paths)} loops • {len(plan.job.moves):,} movements')
         return gpu_display(result, {'Copper': plan.copper, 'Burn footprint': plan.footprint}) if gpu else result
     if not isinstance(config, dict) or set(config) != {'machine', 'calibration'}:
@@ -679,7 +688,7 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.mode)
         layout.addLayout(toolbar)
         self.source = QLineEdit()
-        self.source.setPlaceholderText('Open a top-copper Gerber file, or paste its path here')
+        self.source.setPlaceholderText('Open a Gerber artwork file, or paste its path here')
         self.source.textChanged.connect(self.invalidate)
         layout.addWidget(self.source)
         split = QSplitter()
@@ -708,7 +717,7 @@ class MainWindow(QMainWindow):
             scroll.setWidget(content)
             self.tabs.addTab(scroll, section.title())
         left_layout.addWidget(self.tabs)
-        note = QLabel('Example values are not calibrated settings.\nOrigin places the lower-left copper extent.\nContour offset is in mm; repetitions burn in place.')
+        note = QLabel('Example values are not calibrated settings.\nOrigin places the lower-left artwork extent.\nContour offset is in mm; repetitions burn in place.')
         note.setWordWrap(True)
         left_layout.addWidget(note)
         self.preview_button = QPushButton('Preview copper')
@@ -732,7 +741,7 @@ class MainWindow(QMainWindow):
         view_toolbar = QHBoxLayout()
         self.checks = {}
         for name, color in COLORS.items():
-            check = QCheckBox(name)
+            check = QCheckBox('Artwork' if name == 'Copper' else name)
             checked_icon = (Path(__file__).parent / 'assets/checkbox-checked.svg').as_posix()
             check.setStyleSheet(f'''
                 QCheckBox {{ color: #334155; spacing: 6px; }}
@@ -859,7 +868,8 @@ class MainWindow(QMainWindow):
                     field.setText(', '.join(map(str, value)) if isinstance(value, list) else str(value))
 
     def open_gerber(self):
-        name, _ = QFileDialog.getOpenFileName(self, 'Open top copper', '', 'Gerber (*.gbr *.gtl *.ger);;All files (*)')
+        name, _ = QFileDialog.getOpenFileName(self, 'Open Gerber artwork', '',
+                'Gerber (*.gbr *.ger *.gerber *.gtl *.gbl *.gts *.gbs *.gto *.gbo *.gtp *.gbp *.gko *.gm* *.g[0-9]*);;All files (*)')
         if name:
             self.mode.setCurrentText('Isolation')
             self.source.setText(name)
@@ -891,7 +901,7 @@ class MainWindow(QMainWindow):
             config = self.config()
             source = self.source.text().strip()
             if operation != 'calibration' and not Path(source).is_file():
-                raise ValueError('Select an existing top-copper Gerber file first.')
+                raise ValueError('Select an existing Gerber file first.')
         except ValueError as error:
             self.show_error(str(error))
             return
@@ -932,6 +942,8 @@ class MainWindow(QMainWindow):
             self.view.display(result, {name: check.isChecked() for name, check in self.checks.items()})
             self.summary.setText(result['summary'] + (' • G-code blocked' if result['issues'] else ''))
             self.issues.clear()
+            for message in result.get('import_warnings', []):
+                self.issues.addItem(f'Import note: {message}')
             for message in result['issues']:
                 self.issues.addItem(message)
             for index, bounds in enumerate(result['regions'], 1):

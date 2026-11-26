@@ -15,6 +15,24 @@ triangulation. Original geometry, validation, diagnostics and exports do not
 change. Exposure, travel, board boundaries and diagnostic outlines become
 screen-width line capsules with shader antialiasing. Travel remains dashed.
 
+Complex filled polygons are spatially partitioned before triangulation. Each
+polygon above 4,096 coordinates is clipped at the midpoint of its longest axis;
+pieces are recursively split, with a depth limit of 16. Shared edges have no
+area overlap. Small disconnected polygons are triangulated directly. Pieces
+are processed sequentially in the worker and combined into the existing single
+mesh per layer, so this adds no draw calls or zoom-dependent rebuilds. No
+manufacturing geometry is simplified or modified by this display operation.
+
+Exposure centerlines also have precomputed zoom-dependent detail levels. Each
+continuous subpath is simplified independently at 0.002, 0.008, 0.032, 0.128,
+0.512 and 2.048 mm tolerances; levels saving less than 20% of the preceding
+mesh's segments are omitted. The GPU item selects the coarsest available level
+whose error is at most half a physical pixel, including device pixel ratio.
+The full mesh is retained for close zoom. Each selected level is uploaded once
+and cached until the job is replaced, with no simplification during panning.
+Only GPU exposure-line display uses these levels; CPU fallback, travel lines,
+burn-footprint geometry, safety checks, and exported movements remain exact.
+
 Immutable vertices are uploaded to static GPU buffers on first drawing, and
 camera scale/offset uniforms change during pan and zoom. Native grid, labels,
 layer toggles, fit, diagnostic navigation and cursor-centered wheel behavior

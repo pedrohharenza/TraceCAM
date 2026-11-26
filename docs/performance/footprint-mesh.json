@@ -1,0 +1,81 @@
+{
+  "source": "EVSE_potencia.GTL",
+  "python": "3.12.10",
+  "shapely": "2.2.0",
+  "import_s": 2.047576899996784,
+  "source_sha256": "888e417e805bc4f16b386c0b3de063bfbe43325758be74bb171e0ed2513f4bdd",
+  "objects": 6509,
+  "machine": {
+    "controller": "grbl-1.1",
+    "width": 220,
+    "height": 220,
+    "max_power": 1000,
+    "laser_mode": "M4",
+    "max_travel_x": 220,
+    "max_travel_y": 220,
+    "laser_spot_x": 0.02,
+    "laser_spot_y": 0.01
+  },
+  "isolation": {
+    "board_x": 4.0,
+    "board_y": 4.0,
+    "board_width": 181.0,
+    "board_height": 166.0,
+    "origin_x": 5,
+    "origin_y": 5,
+    "feed": 600,
+    "power": 200,
+    "contour_count": 5,
+    "contour_offset": 0.01,
+    "passes": 1
+  },
+  "profiling_enabled": false,
+  "isolation_s": 42.85319670000172,
+  "geometry_operations": {},
+  "loops": 3335,
+  "movements": 656091,
+  "issues": [
+    "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+  ],
+  "preview_paths_s": 0.8590155999991111,
+  "artifacts_s": 3.5539600999982213,
+  "artifact_bytes": {
+    "isolation.svg": 64466586,
+    "report.json": 889,
+    "settings.json": 494
+  },
+  "gpu_preparation_s": 18.915158099996916,
+  "gpu_layers": [
+    {
+      "layer": "Board",
+      "seconds": 0.00015259999781847,
+      "bytes": 576
+    },
+    {
+      "layer": "Copper",
+      "seconds": 0.19081419999565696,
+      "bytes": 876456
+    },
+    {
+      "layer": "Burn footprint",
+      "seconds": 17.535302000003867,
+      "bytes": 20413416
+    },
+    {
+      "layer": "Problems",
+      "seconds": 0.0006433000016841106,
+      "bytes": 29376
+    },
+    {
+      "layer": "Exposure",
+      "seconds": 1.1798208000036539,
+      "bytes": 93996864
+    },
+    {
+      "layer": "Travel",
+      "seconds": 0.008250099999713711,
+      "bytes": 480096
+    }
+  ],
+  "gpu_error": null
+}

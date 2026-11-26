@@ -1,0 +1,51 @@
+Partitioned burn-footprint mesh - 2026-11-26
+
+Implementation
+Display polygons above 4,096 coordinates are recursively clipped at the
+midpoint of their longest axis, then triangulated in smaller pieces. Small
+polygons are triangulated directly. Recursion stops after 16 splits even if a
+piece remains complex. Processing is sequential in the existing worker; all
+triangles are combined into one mesh per layer. No added draw calls or camera
+dependent rebuilds. Existing make_valid repair remains before partitioning.
+The shared filled-mesh helper also handles complex copper geometry this way.
+Original routing geometry, precision, safety checks and exports are unchanged.
+
+Complex board evaluation
+Same EVSE_potencia.GTL and settings as isolation-profile.txt. Single wall-time
+runs on this computer, without cProfile during the full-pipeline comparison:
+                               Before       After
+Burn-footprint mesh             20.41 s     17.54 s (14.1% reduction)
+All GPU mesh preparation        21.76 s     18.92 s
+Sum of measured pipeline stages 72.65 s     68.23 s
+Burn-footprint mesh bytes    20,403,336  20,413,416 (about 0.05% larger)
+Copper mesh                      0.17 s      0.19 s
+Isolation still generated 3,335 loops and 656,091 movements with the same
+inaccessible-boundary diagnostic. SVG byte count remained 64,466,586.
+The full-pipeline difference also includes normal runtime variation in unchanged
+stages; only mesh construction was optimized. No native frame-rate claim is made.
+
+Remaining bottleneck
+A subsequent cProfile run of fill_mesh alone took 17.03 s:
+12.58 s make_valid, 3.78 s triangulation, 0.35 s partition iteration (including
+0.29 s clipping). Thus this optimization is a modest improvement, not a large
+overall speedup. Geometry repair is now the dominant mesh cost and needs a
+separate investigation that preserves repaired coverage and holes.
+
+Threshold check on the same already-repaired geometry (excludes repair):
+4,096 coordinates: 4.65 s, 20,413,416 bytes.
+1,024 coordinates: 4.50 s, 20,497,992 bytes.
+  256 coordinates: 5.24 s, 20,915,016 bytes.
+Kept 4,096: reducing to 1,024 offered little extra benefit in this single run,
+while more aggressive splitting increased cost and mesh size.
+
+Validation
+Full test suite: 66 tests passed. New coverage checks forced partitioning of a
+ring crossed by a thin strip, disconnected geometry, and a mixed collection.
+It compares coverage and summed triangle area, detecting holes, gaps and overlap,
+and verifies source geometry is unchanged. Existing tests exercise repaired
+invalid shapes and identical CPU/GPU exports and diagnostics.
+
+Reproduce full pipeline with tools/profile_isolation.py using --fit-board
+--no-profile. Results: footprint-mesh.json beside this report. Raw working
+outputs: output/evse-isolation-partitioned, output/evse-footprint.prof,
+output/evse-footprint.wkb, output/evse-mesh-thresholds.json (ignored by Git).

@@ -1,0 +1,58 @@
+Contour source simplification - 2026-11-26
+
+Implementation
+The first elliptically compensated contour is still simplified exactly as
+before, at 0.000025 mm. For additional contours, prepare one source simplified
+at 0.000005 mm, then offset it by lane * contour_offset and simplify each
+result at 0.000020 mm. Both simplification stages share the previous
+0.000025 mm allowance rather than each using the full allowance.
+Offsets remain in physical millimeters. Each lane starts from the same source;
+there is no accumulation from offsetting successive lanes. The single-contour
+case does not prepare the extra source.
+
+The original imported copper and initial expansion used for topology diagnostics
+remain untouched. Post-rounding copper clearance, board bounds, unreachable
+boundaries, and movement validation still run. Later path coordinates may change
+within the precision allowance, so output is not promised to be byte-identical.
+
+Validation approach
+Regression fixtures cover a curved annulus, separated pads, and a narrow slot.
+They check validity, hole/component counts, unchanged innermost contours and
+input geometry, and boundary deviation from unsimplified offsets within the
+existing 0.000025 mm tolerance. Existing isolation tests check rounded clearance,
+elliptical spots, contour spacing, blocked diagnostics and exports.
+
+Reproduction
+.venv\Scripts\python tools/profile_contours.py "PATH_TO_GTL" --output output/evse-contours.json
+The benchmark imports once and runs original and optimized algorithms sequentially,
+using the same real board and settings as isolation-profile.txt. It measures
+contour construction separately from total isolation, compares counts and gap
+geometry, and runs all production validation checks. No rendering or export
+serialization is included in these timings. No machine commands are executed.
+
+Measured results on EVSE_potencia.GTL
+                                 Original      Final
+Contour construction               22.55 s     10.69 s
+Total isolation                    46.63 s     35.72 s
+Closed loops                         3,335       3,335
+Movements                          656,091     705,577
+Contour construction improved by 52.6%; total isolation by 23.4% in these single
+runs. No cProfile overhead. Import, preview preparation and actual machining
+time are excluded; these are not end-to-end UI measurements.
+
+Tradeoff: the stricter final-stage tolerance increases movements by 7.5%, so
+exports and downstream mesh work can grow. This change reduces input complexity
+for offsetting; it does not guarantee fewer final output points. An initial
+50/50 tolerance split increased movements by 21.7%; the final 20/80 allocation
+reduces that increase while preserving the total tolerance allowance.
+
+The final and original runs have identical inaccessible-boundary WKB hashes,
+the same loop count, and the same blocked-export diagnostic for narrow gaps.
+All production clearance checks ran; this board remains blocked, as before.
+Full regression suite: 68 tests passed. The full real-board paths were not
+compared point-for-point; precision/feature checks use the targeted fixtures
+and clearance diagnostics cover the generated real-board paths.
+
+Raw measurements: contour-trials.json (baseline and initial trial),
+contour-final.json (final optimized run). Source and settings are recorded there.
+To benchmark just the current implementation, add --optimized-only.

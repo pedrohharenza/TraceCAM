@@ -120,12 +120,9 @@ def generate(machine: Machine, settings: Calibration) -> Job:
     if right > machine.width or top > machine.height:
         raise ValueError(f"pattern exceeds work area: requires X={right:g}, Y={top:g} mm")
     ratio = size / settings.hatch_spacing
-    if not math.isfinite(ratio) or ratio > 100_000:
-        raise ValueError("too many hatch lines; increase hatch_spacing")
+    if not math.isfinite(ratio):
+        raise ValueError("square_size / hatch_spacing must be finite")
     intervals = math.ceil(ratio)
-    count = len(settings.speeds) * len(settings.powers) * settings.passes * (intervals + 3) * 2
-    if count > 100_000:
-        raise ValueError("pattern exceeds 100000 movements; reduce samples/passes or increase spacing")
     moves, samples = [], []
     for row, feed in enumerate(settings.speeds):
         for column, power in enumerate(settings.powers):
