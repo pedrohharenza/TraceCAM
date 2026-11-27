@@ -141,13 +141,15 @@ def parse_isolation_config(config):
     return machine, settings
 
 
-def build_isolation(source, config):
+def build_isolation(source, config, on_progress=None):
     machine, settings = parse_isolation_config(config)
     from .gerber import load_copper
     from .isolation import generate_isolation
+    if on_progress:
+        on_progress(5, 'Reading copper artwork')
     copper = load_copper(source, origin=(settings.origin_x, settings.origin_y),
                          work_area=(machine.width, machine.height))
-    plan = generate_isolation(copper, machine, settings)
+    plan = generate_isolation(copper, machine, settings, on_progress=on_progress)
     return copper, plan, settings
 
 
