@@ -1,0 +1,93 @@
+{
+  "source": "EVSE_potencia.GTL",
+  "source_sha256": "888e417e805bc4f16b386c0b3de063bfbe43325758be74bb171e0ed2513f4bdd",
+  "config": {
+    "machine": {
+      "controller": "grbl-1.1",
+      "width": 220,
+      "height": 220,
+      "max_power": 1000,
+      "laser_mode": "M4",
+      "max_travel_x": 220,
+      "max_travel_y": 220,
+      "laser_spot_x": 0.02,
+      "laser_spot_y": 0.01
+    },
+    "isolation": {
+      "board_x": 4.0,
+      "board_y": 4.0,
+      "board_width": 181.0,
+      "board_height": 166.0,
+      "origin_x": 5,
+      "origin_y": 5,
+      "feed": 600,
+      "power": 200,
+      "contour_count": 5,
+      "contour_offset": 0.01,
+      "passes": 1
+    }
+  },
+  "gpu_preparation": true,
+  "python": "3.12.10",
+  "shapely": "2.2.0",
+  "exports_in_preview": false,
+  "runs": [
+    {
+      "label": "cold",
+      "paths_s": 34.668607200001134,
+      "preview_s": 52.92249989998527,
+      "export_serialization_s": 3.578496499976609,
+      "hashes": {
+        "isolation.svg": "f7f0ab1eeb941ee62998c627fe82653a05f22a19c74a32089ec662a83fc3fdfc",
+        "report.json": "6b2bace8163a90901700224795eea063469b564d5848159b738534f5612fa048",
+        "settings.json": "918a458b8b63a94f1e52d6133b2b1950d768ccbd89fb7fc9fa9a1e5b67967e3a"
+      },
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ]
+    },
+    {
+      "label": "feed_change",
+      "preview_s": 3.085945700004231,
+      "export_serialization_s": 3.6224580999987666,
+      "hashes": {
+        "isolation.svg": "f7f0ab1eeb941ee62998c627fe82653a05f22a19c74a32089ec662a83fc3fdfc",
+        "report.json": "6b2bace8163a90901700224795eea063469b564d5848159b738534f5612fa048",
+        "settings.json": "755c9311917b1b8776370489a6d2a41688b5d1126e9496910fd14b51196bedd6"
+      },
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ]
+    },
+    {
+      "label": "power_change",
+      "preview_s": 3.25978930000565,
+      "export_serialization_s": 3.6047458999964874,
+      "hashes": {
+        "isolation.svg": "f7f0ab1eeb941ee62998c627fe82653a05f22a19c74a32089ec662a83fc3fdfc",
+        "report.json": "6b2bace8163a90901700224795eea063469b564d5848159b738534f5612fa048",
+        "settings.json": "de390eb9442cd5c387be47ea481731be623808fe27884b283836d1e588448e7f"
+      },
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ]
+    }
+  ],
+  "clearance_trials": [
+    {
+      "before_s": 9.419042199995602,
+      "after_s": 1.489042299974244,
+      "identical": true
+    },
+    {
+      "before_s": 9.409682900004555,
+      "after_s": 1.4817393999837805,
+      "identical": true
+    },
+    {
+      "before_s": 9.320237400010228,
+      "after_s": 1.4989772999833804,
+      "identical": true
+    }
+  ]
+}

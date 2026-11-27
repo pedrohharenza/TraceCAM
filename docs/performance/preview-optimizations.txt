@@ -1,0 +1,66 @@
+Isolation preview, caching and deferred exports — 2026-11-26
+
+Changes
+Clearance checks index normalized filled copper polygons with STRtree. Nearby
+candidates are checked with the original strict distance threshold. Filled
+polygons preserve detection of crossings and paths contained within copper.
+No geometry precision or manufacturing tolerance was changed.
+
+Each desktop window retains one geometry snapshot and one prepared display.
+The geometry key includes a SHA256 of the source contents, all machine settings,
+and all isolation settings except feed, power and repetitions. Those three
+process changes rebuild and validate movement commands while reusing geometry.
+Feed/power changes also reuse prepared display paths and meshes. Repetition
+changes rebuild display data because the movement sequence changes.
+
+Desktop isolation exports are serialized in the export worker after the user
+chooses an export directory. The factory captures the generated snapshot, so
+later changes to the form cannot change its contents. CLI exports and default
+prepare() calls retain their previous eager behavior. Calibration is unchanged.
+The previous progressive paths-first preview remains in place.
+
+Measurement
+Source: examples/gerber/EVSE_potencia.GTL, 6,509 imported objects.
+SHA256: 888e417e805bc4f16b386c0b3de063bfbe43325758be74bb171e0ed2513f4bdd
+Settings: examples/isolation.json, 5 contours, board fitted with 1 mm margin.
+Baseline: source snapshot immediately before these three optimizations, already
+including the progressive paths-first change. Snapshotted under ignored output/.
+Python/Shapely versions and complete settings are in the adjacent JSON files.
+
+                                            Before       After
+First routing paths                         44.86 s      34.67 s
+Complete preview, first generation          67.64 s      52.92 s
+Complete preview, feed 600 -> 700            64.88 s       3.09 s
+Complete preview, power 200 -> 210           65.10 s       3.26 s
+
+First complete preview improved by 21.8%; feed/power regeneration improved by
+95.2% and 95.0%. On-demand export serialization takes 3.58–3.62 seconds; that
+work is deferred, not eliminated. Baseline serialization is included in preview
+time and was not separately timed. Hashing files is included in cached timings.
+
+Separate clearance comparison on all the same real-board paths, three trials:
+Whole-artwork distance: 9.42, 9.41, 9.32 seconds.
+Indexed distance:       1.49, 1.48, 1.50 seconds (including index construction).
+Median reduction: 84.2%, approximately 6.3 times faster. Every clearance decision
+matched the original method in every trial.
+
+The preview timings include import, routing, CPU preparation of GPU meshes,
+and eager serialization only in the baseline. They exclude actual window
+painting, GPU upload, file writing, and machining. Each scenario was measured
+once, sequentially; these are indicative measurements, not statistical latency
+guarantees. Short regression-test runs overlapped parts of the baseline run.
+
+Verification
+All three scenarios produced identical SHA256 hashes for isolation.svg,
+report.json and settings.json before/after. The EVSE board retains its existing
+inaccessible-boundary diagnostic, so it does not produce G-code in either case.
+Unblocked fixture tests compare cached and fresh exports including G-code.
+75 tests passed, including containment, holes, exact clearance thresholds,
+file-content/spot/contour cache invalidation, repetitions, invalid process
+precision, deferred exports and snapshot consistency. git diff --check passed.
+
+Reproduce from repository root:
+.venv\Scripts\python tools/benchmark_preview.py --output output/preview-after.json
+For the prior source snapshot, add --baseline --package-root PATH_TO_PRIOR_ROOT
+and select a separate output file. Benchmark does not write machine commands.
+Raw measurements: preview-before.json and preview-after.json alongside this file.

@@ -1,6 +1,7 @@
 """Desktop viewer; computation/export share the command-line workflow."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from hashlib import sha256
 from collections import OrderedDict
 from datetime import datetime
 import json
@@ -8,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import sys
+from time import perf_counter
 
 from PySide6.QtCore import QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPalette, QPen, QTransform
@@ -22,7 +24,7 @@ from shapely.geometry import LineString, box
 from shapely.ops import unary_union
 
 from .cli import build_isolation, isolation_artifacts, parse_isolation_config, publish_artifacts
-from .core import Calibration, Expose, Machine, generate
+from .core import Calibration, Expose, Machine, MotionJob, Travel, generate, validate_moves
 from .export import gcode, svg
 from .gerber import load_copper
 
@@ -356,7 +358,42 @@ def gpu_display(result, geometries):
     return result
 
 
-def prepare(source, config, operation, gpu=False):
+class IsolationCache:
+    """One snapshot per window; content hashes detect edits at the same path."""
+    def __init__(self):
+        self.key = self.value = self.display = None
+
+    def build(self, source, config, on_progress=None):
+        machine, settings = parse_isolation_config(config)
+        if settings.power > machine.max_power:
+            raise ValueError('isolation power exceeds machine max_power')
+        geometry_settings = {k: v for k, v in asdict(settings).items()
+                             if k not in ('feed', 'power', 'passes')}
+        key = (sha256(Path(source).read_bytes()).digest(), asdict(machine), geometry_settings)
+        if key != self.key:
+            copper, plan, _ = build_isolation(source, config, on_progress=on_progress)
+            self.key, self.value, self.display = key, (copper, plan), None
+            return copper, plan, settings
+        copper, base = self.value
+        if on_progress:
+            on_progress(60, 'Reusing paths and updating motion commands')
+        moves = []
+        for path in base.paths:
+            coords = list(path.coords)
+            for _ in range(settings.passes):
+                moves.append(Travel(*coords[0]))
+                moves.extend(Expose(x, y, settings.feed, settings.power) for x, y in coords[1:])
+        job = MotionJob(machine, tuple(moves), settings.passes)
+        issues = list(base.geometry_issues)
+        try:
+            validate_moves(job)
+        except ValueError as error:
+            issues.append(str(error))
+        return copper, replace(base, job=job, issues=tuple(dict.fromkeys(issues))), settings
+
+
+def prepare(source, config, operation, gpu=False, on_paths=None, cache=None, defer_exports=False,
+            on_progress=None):
     """Worker-only pipeline. Returned artifacts are a snapshot of this job."""
     if operation == 'preview':
         machine, settings = parse_isolation_config(config)
@@ -371,16 +408,56 @@ def prepare(source, config, operation, gpu=False):
             result['layers']['Outlines'] = painter_path(copper.outlines)
         return gpu_display(result, {'Copper': copper.geometry}) if gpu else result
     if operation == 'isolation':
-        copper, plan, settings = build_isolation(source, config)
+        started = perf_counter()
+        progress = on_progress or (lambda value, stage: None)
+        progress(0, 'Starting isolation')
+        copper, plan, settings = (cache.build(source, config, on_progress=on_progress) if cache is not None
+                                  else build_isolation(source, config, on_progress=on_progress))
+        generation_seconds = perf_counter() - started
+        progress(80, 'Preparing isolation path preview')
+        display_key = (gpu, settings.passes)
+        if cache is not None and cache.display is not None and cache.display[0] == display_key:
+            result = dict(cache.display[1], issues=list(plan.issues), ready=not plan.issues)
+            result['artifacts'] = {}
+            result['artifact_factory'] = lambda: isolation_artifacts(source, copper, plan, settings)
+            if not defer_exports:
+                result['artifacts'] = result['artifact_factory']()
+            result.update(generation_seconds=generation_seconds, preview_seconds=perf_counter()-started)
+            progress(100, 'Isolation preview ready')
+            return result
         layers = {'Board': painter_path(plan.board), 'Copper': painter_path(plan.copper),
-                  'Burn footprint': painter_path(plan.footprint), 'Problems': painter_path(plan.inaccessible)}
+                  'Problems': painter_path(plan.inaccessible)}
         layers['Exposure'], layers['Travel'] = motion_paths(plan.job)
-        result = dict(layers=layers, artifacts=isolation_artifacts(source, copper, plan, settings),
-                    footprint_tiles=() if gpu else footprint_tiles(plan.footprint, layers['Burn footprint']),
+        result = dict(layers=layers, artifacts={},
                     issues=list(plan.issues), regions=problem_regions(plan.inaccessible), ready=not plan.issues,
                     import_warnings=list(copper.warnings),
                     summary=f'{plan.contour_count} contour levels • {len(plan.paths)} loops • {len(plan.job.moves):,} movements')
-        return gpu_display(result, {'Copper': plan.copper, 'Burn footprint': plan.footprint}) if gpu else result
+        if gpu:
+            gpu_display(result, {'Copper': plan.copper})
+        result['generation_seconds'] = generation_seconds
+        if on_paths is not None:
+            # Publish a separate snapshot: queued signals must never observe
+            # dictionaries that the worker subsequently mutates.
+            on_paths(dict(result, ready=False))
+        progress(90, 'Preparing orange burn area')
+        footprint = painter_path(plan.footprint)
+        detail = dict(layers={'Burn footprint': footprint})
+        if gpu:
+            gpu_display(detail, {'Burn footprint': plan.footprint})
+        result = dict(result, layers={**layers, 'Burn footprint': footprint},
+                      footprint_tiles=() if gpu else footprint_tiles(plan.footprint, footprint))
+        if gpu:
+            result['gpu_meshes'] = {**result.get('gpu_meshes', {}), **detail.get('gpu_meshes', {})}
+            if 'gpu_error' in detail:
+                result['gpu_error'] = detail['gpu_error']
+        if cache is not None:
+            cache.display = (display_key, dict(result))
+        result['artifact_factory'] = lambda: isolation_artifacts(source, copper, plan, settings)
+        if not defer_exports:
+            result['artifacts'] = result['artifact_factory']()
+        result['preview_seconds'] = perf_counter() - started
+        progress(100, 'Isolation preview ready')
+        return result
     if not isinstance(config, dict) or set(config) != {'machine', 'calibration'}:
         raise ValueError('config must contain exactly machine and calibration objects')
     try:
@@ -408,18 +485,27 @@ def prepare(source, config, operation, gpu=False):
 
 class WorkerSignals(QObject):
     finished = Signal(int, object, str)
+    paths_ready = Signal(int, object)
+    progress = Signal(int, int, str)
 
 
 class Worker(QRunnable):
-    def __init__(self, revision, function):
+    def __init__(self, revision, function, progressive=False):
         super().__init__()
         self.revision, self.function = revision, function
         self.signals = WorkerSignals()
+        self.progressive = progressive
 
     @Slot()
     def run(self):
         try:
-            self.signals.finished.emit(self.revision, self.function(), '')
+            if self.progressive:
+                result = self.function(
+                    lambda result: self.signals.paths_ready.emit(self.revision, result),
+                    lambda value, stage: self.signals.progress.emit(self.revision, value, stage))
+            else:
+                result = self.function()
+            self.signals.finished.emit(self.revision, result, '')
         except Exception as error:
             self.signals.finished.emit(self.revision, None, str(error))
 
@@ -562,7 +648,8 @@ class BoardView(QGraphicsView):
                        Qt.AspectRatioMode.KeepAspectRatio)
         self.expand_pan_area()
 
-    def display(self, result, visible):
+    def display(self, result, visible, *, fit=True):
+        center = self.mapToScene(self.viewport().rect().center())
         self.last_display = (result, dict(visible))
         if self.gpu_enabled and result.get('gpu_error'):
             self.gpu_failed(result['gpu_error'])
@@ -603,7 +690,11 @@ class BoardView(QGraphicsView):
         bounds = self.scene().itemsBoundingRect().adjusted(-5, -5, 5, 5)
         self.scene().setSceneRect(bounds)
         self.setSceneRect(bounds)
-        self.fit()
+        if fit:
+            self.fit()
+        else:
+            self.expand_pan_area()
+            self.centerOn(center)
 
 
 class MainWindow(QMainWindow):
@@ -616,6 +707,8 @@ class MainWindow(QMainWindow):
         self.busy = False
         self.closing = False
         self.worker = None
+        self.paths_revision = None
+        self.isolation_cache = IsolationCache()
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
         self.fields = {}
@@ -667,7 +760,8 @@ class MainWindow(QMainWindow):
             QListWidget::item:selected { background: #d5eeea; color: #134e4a; }
             QSplitter::handle { background: #eef2f6; }
             QStatusBar { background: #e2e8f0; color: #475569; }
-            QProgressBar { border: none; background: #e2e8f0; max-height: 5px; }
+            QProgressBar { border: none; background: #e2e8f0; min-height: 22px;
+                color: #243247; text-align: center; }
             QProgressBar::chunk { background: #0f766e; }
             QToolTip { background: #243247; color: #ffffff; border: none; padding: 5px; }
         ''')
@@ -787,6 +881,10 @@ class MainWindow(QMainWindow):
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.hide()
+        self.progress.setToolTip('Progress follows completed stages; it is not an estimate of remaining time.')
+        self.progress_timer = QTimer(self)
+        self.progress_timer.setInterval(100)
+        self.progress_timer.timeout.connect(self.refresh_progress)
         layout.addWidget(self.progress)
         self.statusBar().showMessage('Ready. Initial machine position is unknown; no machine connection.')
         # Repository defaults are convenient; installed apps also have defaults.
@@ -906,23 +1004,71 @@ class MainWindow(QMainWindow):
             self.show_error(str(error))
             return
         use_gpu = self.view.gpu_enabled
-        self.submit(lambda: prepare(source, config, operation, gpu=use_gpu), 'Generating…')
+        self.paths_revision = None
+        self.submit(lambda on_paths, on_progress: prepare(source, config, operation, gpu=use_gpu, on_paths=on_paths,
+                                            cache=self.isolation_cache, defer_exports=True, on_progress=on_progress),
+                    'Generating…', progressive=True, determinate=operation == 'isolation')
 
-    def submit(self, function, message):
+    def submit(self, function, message, progressive=False, determinate=False):
         self.busy = True
         self.generate_button.setEnabled(False)
         self.preview_button.setEnabled(False)
         self.export_button.setEnabled(False)
         self.diagnostics_button.setEnabled(False)
+        self.operation_started = perf_counter()
+        self.progress_stage = message
+        self.progress.setRange(0, 100 if determinate else 0)
+        self.progress.setValue(0)
+        self.refresh_progress()
         self.progress.show()
+        self.progress_timer.start()
         self.statusBar().showMessage(message)
-        self.worker = Worker(self.revision, function)
+        self.worker = Worker(self.revision, function, progressive=progressive)
+        self.worker.signals.paths_ready.connect(self.paths_ready)
+        self.worker.signals.progress.connect(self.update_progress)
         self.worker.signals.finished.connect(self.completed)
         self.pool.start(self.worker)
+
+    def refresh_progress(self):
+        elapsed = perf_counter() - self.operation_started
+        self.progress.setFormat(f'{self.progress_stage} • {elapsed:.1f} s')
+
+    @Slot(int, int, str)
+    def update_progress(self, revision, value, stage):
+        if self.closing or revision != self.revision or not self.busy:
+            return
+        self.progress.setValue(value)
+        self.progress_stage = stage
+        self.refresh_progress()
+
+    @staticmethod
+    def result_summary(result):
+        text = result['summary']
+        if 'generation_seconds' in result:
+            text += f" • Paths calculated in {result['generation_seconds']:.1f} s"
+        if 'preview_seconds' in result:
+            text += f" • Full preview ready in {result['preview_seconds']:.1f} s"
+        return text
+
+    @Slot(int, object)
+    def paths_ready(self, revision, result):
+        if self.closing or revision != self.revision:
+            return
+        self.paths_revision = revision
+        self.view.display(result, {name: check.isChecked() for name, check in self.checks.items()})
+        self.summary.setText(self.result_summary(result) + ' • Preparing orange burn area…' +
+                             (' • G-code blocked' if result['issues'] else ''))
+        self.issues.clear()
+        for message in result.get('import_warnings', []):
+            self.issues.addItem(f'Import note: {message}')
+        for message in result['issues']:
+            self.issues.addItem(message)
+        self.statusBar().showMessage('Isolation paths ready. Preparing orange burn area…')
 
     @Slot(int, object, str)
     def completed(self, revision, result, error):
         self.busy = False
+        self.progress_timer.stop()
         self.progress.hide()
         self.generate_button.setEnabled(True)
         self.preview_button.setEnabled(self.mode.currentText() == 'Isolation')
@@ -939,8 +1085,9 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f'Exported to {result}')
         else:
             self.result = result
-            self.view.display(result, {name: check.isChecked() for name, check in self.checks.items()})
-            self.summary.setText(result['summary'] + (' • G-code blocked' if result['issues'] else ''))
+            self.view.display(result, {name: check.isChecked() for name, check in self.checks.items()},
+                              fit=self.paths_revision != revision)
+            self.summary.setText(self.result_summary(result) + (' • G-code blocked' if result['issues'] else ''))
             self.issues.clear()
             for message in result.get('import_warnings', []):
                 self.issues.addItem(f'Import note: {message}')
@@ -957,7 +1104,8 @@ class MainWindow(QMainWindow):
                 self.issues.addItem('No localized boundary available for this diagnostic; inspect the full board.')
             self.statusBar().showMessage('G-code blocked; diagnostic preview can be saved.' if result['issues'] else 'Ready')
         self.export_button.setEnabled(bool(self.result and self.result['ready']))
-        self.diagnostics_button.setEnabled(bool(self.result and self.result['artifacts']))
+        self.diagnostics_button.setEnabled(bool(self.result and
+                                               (self.result['artifacts'] or self.result.get('artifact_factory'))))
 
     def export_result(self, diagnostics):
         if self.busy or not self.result or (not diagnostics and not self.result['ready']):
@@ -973,14 +1121,16 @@ class MainWindow(QMainWindow):
             self.show_error('Enter a folder name, not a path.')
             return
         output = Path(parent) / name
-        artifacts = dict(self.result['artifacts'])
-        if diagnostics:
-            artifacts = {key: value for key, value in artifacts.items() if not key.endswith('.gcode')}
-            if 'report.json' in artifacts:
-                report = json.loads(artifacts['report.json'])
-                report['gcode_exported'] = False
-                artifacts['report.json'] = json.dumps(report, indent=2) + '\n'
+        snapshot = self.result
         def save():
+            artifacts = (snapshot['artifact_factory']() if snapshot.get('artifact_factory')
+                         else dict(snapshot['artifacts']))
+            if diagnostics:
+                artifacts = {key: value for key, value in artifacts.items() if not key.endswith('.gcode')}
+                if 'report.json' in artifacts:
+                    report = json.loads(artifacts['report.json'])
+                    report['gcode_exported'] = False
+                    artifacts['report.json'] = json.dumps(report, indent=2) + '\n'
             publish_artifacts(artifacts, output)
             return str(output)
         self.submit(save, 'Exporting generated snapshot…')

@@ -60,6 +60,82 @@ class DesktopTests(unittest.TestCase):
             for name, value in result['artifacts'].items():
                 self.assertEqual((output / name).read_text(encoding='utf-8'), value)
 
+    def test_isolation_progress_and_timings_include_cached_generation(self):
+        from tracecam.ui import IsolationCache
+        cache = IsolationCache()
+        for clock, expected in (([100, 102, 105], (2, 5)), ([200, 201, 201.5], (1, 1.5))):
+            updates = []
+            with patch('tracecam.ui.perf_counter', side_effect=clock):
+                result = prepare(self.source, self.config, 'isolation', cache=cache,
+                                 defer_exports=True, on_progress=lambda value, stage: updates.append((value, stage)))
+            values = [value for value, _ in updates]
+            self.assertEqual(values, sorted(values))
+            self.assertEqual(values[0], 0)
+            self.assertEqual(values[-1], 100)
+            self.assertEqual(result['generation_seconds'], expected[0])
+            self.assertEqual(result['preview_seconds'], expected[1])
+            summary = self.window.result_summary(result)
+            self.assertIn(f'Paths calculated in {expected[0]:.1f} s', summary)
+            self.assertIn(f'Full preview ready in {expected[1]:.1f} s', summary)
+
+    def test_progress_bar_tracks_worker_and_ignores_stale_updates(self):
+        self.window.start_generation('isolation')
+        self.assertTrue(self.window.progress_timer.isActive())
+        self.assertEqual(self.window.progress.maximum(), 100)
+        self.window.update_progress(self.window.revision, 40, 'Generating contour 2 of 5')
+        self.assertEqual(self.window.progress.value(), 40)
+        self.assertIn('Generating contour 2 of 5', self.window.progress.format())
+        self.window.update_progress(self.window.revision-1, 90, 'Outdated')
+        self.assertEqual(self.window.progress.value(), 40)
+        self.wait()
+        self.assertFalse(self.window.progress_timer.isActive())
+        self.assertTrue(self.window.progress.isHidden())
+        self.assertIn('Paths calculated in', self.window.summary.text())
+        self.assertIn('Full preview ready in', self.window.summary.text())
+
+    def test_cached_jobs_match_fresh_exports_and_revalidate_process_settings(self):
+        from tracecam.ui import IsolationCache
+        cache = IsolationCache()
+        for changes in ({}, {'feed': 700}, {'power': 220}, {'passes': 2},
+                        {'feed': .00001}, {'feed': 600}, {'contour_count': 2}):
+            self.config['isolation'].update(changes)
+            cached = prepare(self.source, self.config, 'isolation', cache=cache, defer_exports=True)
+            fresh = prepare(self.source, self.config, 'isolation')
+            self.assertEqual(cached['issues'], fresh['issues'])
+            self.assertEqual(cached['ready'], fresh['ready'])
+            self.assertEqual(cached['artifact_factory'](), fresh['artifacts'])
+            self.assertFalse(cached['artifacts'])
+
+    def test_cache_reuses_geometry_but_invalidates_artwork_and_spot_changes(self):
+        from tracecam import ui
+        cache = ui.IsolationCache()
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'board.gbr'
+            source.write_bytes(self.source.read_bytes())
+            with patch('tracecam.ui.build_isolation', wraps=ui.build_isolation) as build:
+                prepare(source, self.config, 'isolation', cache=cache, defer_exports=True)
+                self.config['isolation']['feed'] = 750
+                prepare(source, self.config, 'isolation', cache=cache, defer_exports=True)
+                self.assertEqual(build.call_count, 1)
+                source.write_bytes(source.read_bytes() + b'\n')
+                prepare(source, self.config, 'isolation', cache=cache, defer_exports=True)
+                self.assertEqual(build.call_count, 2)
+                self.config['machine']['laser_spot_x'] = .03
+                prepare(source, self.config, 'isolation', cache=cache, defer_exports=True)
+                self.assertEqual(build.call_count, 3)
+
+    def test_desktop_defers_serialization_until_export_and_keeps_snapshot(self):
+        from tracecam import ui
+        with patch('tracecam.ui.isolation_artifacts', wraps=ui.isolation_artifacts) as artifacts:
+            self.window.start_generation('isolation')
+            self.wait()
+            artifacts.assert_not_called()
+            self.assertTrue(self.window.diagnostics_button.isEnabled())
+            snapshot = self.window.result
+            self.window.fields['isolation', 'feed'].setText('800')
+            exported = snapshot['artifact_factory']()
+            self.assertEqual(json.loads(exported['settings.json'])['isolation']['feed'], 600)
+
     def test_background_generation_and_stale_export(self):
         self.window.start_generation('isolation')
         self.assertTrue(self.window.busy)
@@ -72,6 +148,85 @@ class DesktopTests(unittest.TestCase):
         self.window.fields['isolation', 'feed'].setText('700')
         self.assertIsNone(self.window.result)
         self.assertFalse(self.window.export_button.isEnabled())
+
+    def test_paths_published_before_footprint_preparation(self):
+        from tracecam import ui
+        for gpu in (False, True):
+            snapshots = []
+            with patch('tracecam.ui.footprint_tiles', wraps=ui.footprint_tiles) as tiles, \
+                 patch('tracecam.ui.isolation_artifacts', wraps=ui.isolation_artifacts) as artifacts:
+                def receive(result):
+                    self.assertIn('Exposure', result['layers'])
+                    self.assertNotIn('Burn footprint', result['layers'])
+                    self.assertFalse(result['ready'])
+                    self.assertFalse(result['artifacts'])
+                    tiles.assert_not_called()
+                    artifacts.assert_not_called()
+                    if gpu:
+                        self.assertIn('Exposure', result['gpu_meshes'])
+                        self.assertNotIn('Burn footprint', result['gpu_meshes'])
+                    snapshots.append(result)
+                final = prepare(self.source, self.config, 'isolation', gpu=gpu, on_paths=receive)
+            self.assertEqual(len(snapshots), 1)
+            self.assertNotIn('Burn footprint', snapshots[0]['layers'])
+            self.assertFalse(snapshots[0]['artifacts'])
+            self.assertIn('Burn footprint', final['layers'])
+            self.assertTrue(final['ready'])
+            if gpu:
+                self.assertIn('Burn footprint', final['gpu_meshes'])
+
+    def test_progressive_preview_preserves_view_and_visibility(self):
+        from threading import Event
+        from tracecam import ui
+        release = Event()
+        original = ui.footprint_tiles
+        def delayed(*args):
+            if not release.wait(10):
+                raise RuntimeError('test did not release footprint preparation')
+            return original(*args)
+        self.window.show()
+        with patch('tracecam.ui.footprint_tiles', side_effect=delayed):
+            self.window.start_generation('isolation')
+            try:
+                deadline = time.monotonic() + 10
+                while self.window.paths_revision is None and time.monotonic() < deadline:
+                    self.app.processEvents()
+                    time.sleep(.01)
+                self.assertEqual(self.window.paths_revision, self.window.revision)
+                self.assertTrue(self.window.busy)
+                self.assertIsNone(self.window.result)
+                self.assertFalse(self.window.export_button.isEnabled())
+                self.assertIn('Exposure', self.window.view.layers)
+                self.assertNotIn('Burn footprint', self.window.view.layers)
+                self.window.checks['Burn footprint'].setChecked(False)
+                self.window.checks['Copper'].setChecked(False)
+                view = self.window.view
+                view.scale(2, 2)
+                view.centerOn(12, -14)
+                before = view.mapToScene(view.viewport().rect().center())
+                zoom = view.transform().m11()
+            finally:
+                release.set()
+                self.wait()
+        self.assertIn('Burn footprint', view.layers)
+        self.assertFalse(view.layers['Burn footprint'].isVisible())
+        self.assertFalse(view.layers['Copper'].isVisible())
+        self.assertEqual(view.transform().m11(), zoom)
+        after = view.mapToScene(view.viewport().rect().center())
+        # Progress visibility and wrapped timing text slightly resize the viewport.
+        self.assertLess((after-before).manhattanLength() * zoom, 8)
+        self.assertTrue(self.window.export_button.isEnabled())
+
+    def test_stale_paths_and_closing_window_ignore_partial_preview(self):
+        partials = []
+        prepare(self.source, self.config, 'isolation', on_paths=partials.append)
+        revision = self.window.revision
+        self.window.invalidate()
+        self.window.paths_ready(revision, partials[0])
+        self.assertNotIn('Exposure', self.window.view.layers)
+        self.window.closing = True
+        self.window.paths_ready(self.window.revision, partials[0])
+        self.assertNotIn('Exposure', self.window.view.layers)
 
     def test_changed_settings_discard_worker_result(self):
         self.window.start_generation('isolation')

@@ -6,6 +6,7 @@ import math
 from shapely.affinity import scale
 from shapely.geometry import LineString, box
 from shapely.ops import unary_union
+from shapely import STRtree, distance
 
 from .core import Expose, MotionJob, Travel, number, validate_moves
 from .gerber import TOLERANCE
@@ -63,13 +64,23 @@ class Plan:
     inaccessible: object
     issues: tuple
     contour_count: int
+    geometry_issues: tuple = ()
 
 
 def polygons(geometry):
     return [geometry] if geometry.geom_type == 'Polygon' else geometry.geoms
 
 
-def generate_isolation(copper, machine, settings):
+def _clearance_violation(line, copper_index, clearance):
+    # Index filled polygons, not just boundaries: containment must also fail.
+    candidates = copper_index.query(line, predicate='dwithin', distance=clearance)
+    return bool(len(candidates) and
+                (distance(line, copper_index.geometries.take(candidates)) < clearance).any())
+
+
+def generate_isolation(copper, machine, settings, on_progress=None):
+    progress = on_progress or (lambda value, stage: None)
+    progress(10, 'Calculating laser clearance')
     s = settings
     if copper.outlines is not None and not copper.outlines.is_empty:
         raise ValueError('Artwork contains zero-width outlines. Preview is available, but isolation requires filled shapes or strokes with a width.')
@@ -83,6 +94,8 @@ def generate_isolation(copper, machine, settings):
     rx, ry = machine.laser_spot_x / 2, machine.laser_spot_y / 2
     # In normalized coordinates the elliptical spot becomes a unit circle.
     normalized = scale(copper.geometry, xfact=1/rx, yfact=1/ry, origin=(0, 0))
+    copper_index = STRtree(list(polygons(normalized)))
+    clearance = 1 + TOLERANCE / min(rx, ry)
     # Account for imported curve error, offset polygon chords and 4-decimal
     # G-code rounding. Check distances again after rounding every endpoint.
     guard = (2 * TOLERANCE + 0.0001) / min(rx, ry)
@@ -93,6 +106,7 @@ def generate_isolation(copper, machine, settings):
     paths, normalized_paths, first_paths, moves = [], [], [], []
     issues = []
     for lane, expanded in enumerate(_contours(first_world, lanes, s.contour_offset)):
+        progress(20 + int(40 * lane / lanes), f'Generating contour {lane + 1} of {lanes}')
         # Offsets and simplification are in physical millimeters after elliptical
         # compensation. Recheck clearance after rounding exported coordinates.
         rings = [ring for poly in polygons(expanded) for ring in (poly.exterior, *poly.interiors)]
@@ -107,7 +121,7 @@ def generate_isolation(copper, machine, settings):
                 continue
             line = LineString(coords)
             norm_line = scale(line, xfact=1/rx, yfact=1/ry, origin=(0, 0))
-            if norm_line.distance(normalized) < 1 + TOLERANCE / min(rx, ry):
+            if _clearance_violation(norm_line, copper_index, clearance):
                 issues.append('A rounded path is too close to protected copper.')
             # Exact bounds for a segment swept with an axis-aligned ellipse.
             x0, y0, x1, y1 = line.bounds
@@ -127,6 +141,7 @@ def generate_isolation(copper, machine, settings):
     # A round tool cannot reach a sharp concave corner. Allow the ordinary
     # right-angle corner fillet, but detect longer inaccessible recesses.
     # Topology checks separately catch even short gaps and disappearing holes.
+    progress(60, 'Checking inaccessible copper')
     reachable = unary_union(first_paths).buffer(math.sqrt(2) * (1 + guard) + guard,
                                                quad_segs=RESOLUTION)
     missing = normalized.boundary.difference(reachable)
@@ -138,15 +153,18 @@ def generate_isolation(copper, machine, settings):
                         sum(len(p.interiors) for p in original_polygons))
     if not inaccessible.is_empty or topology_changed:
         issues.append('Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.')
+    progress(70, 'Calculating burn area')
     footprint = scale(unary_union(normalized_paths).buffer(1, quad_segs=RESOLUTION),
                       xfact=rx, yfact=ry, origin=(0, 0))
     job = MotionJob(machine, tuple(moves), s.passes)
+    geometry_issues = tuple(dict.fromkeys(issues))
+    progress(75, 'Validating isolation paths')
     try:
         validate_moves(job)
     except ValueError as error:
         issues.append(str(error))
     return Plan(job, copper.geometry, board, tuple(paths), footprint,
-                inaccessible, tuple(dict.fromkeys(issues)), lanes)
+                inaccessible, tuple(dict.fromkeys(issues)), lanes, geometry_issues)
 
 
 def geometry_svg(geometry):

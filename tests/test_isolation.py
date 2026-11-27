@@ -20,6 +20,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class IsolationTests(unittest.TestCase):
+    def test_indexed_clearance_matches_whole_copper_including_containment(self):
+        from shapely import STRtree
+        from shapely.geometry import LineString
+        from tracecam.isolation import _clearance_violation, polygons
+        copper = box(0, 0, 10, 10).difference(box(3, 3, 7, 7)).union(box(20, 0, 21, 1))
+        tree = STRtree(list(polygons(copper)))
+        lines = [LineString(coords) for coords in (
+            [(1, 1), (2, 2)], [(-2, 5), (12, 5)], [(4, 4), (6, 6)],
+            [(30, 30), (31, 31)], [(0, -1), (10, -1)],
+            [(0, -.999999), (10, -.999999)], [(0, -1.000001), (10, -1.000001)])]
+        for line in lines:
+            self.assertEqual(_clearance_violation(line, tree, 1), line.distance(copper) < 1)
+
     def test_pre_simplified_offsets_preserve_precision_and_features(self):
         from tracecam.isolation import _contours, CONTOUR_TOLERANCE, RESOLUTION, polygons
         shapes = [
