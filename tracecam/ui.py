@@ -650,6 +650,16 @@ class BoardView(QGraphicsView):
         self.viewport().setMouseTracking(True)
         self.viewport().setCursor(Qt.CursorShape.CrossCursor)
 
+    def paintEvent(self, event):
+        viewport = self.viewport() if self.gpu_enabled else None
+        if viewport is not None:
+            viewport.begin_preview_frame()
+        try:
+            super().paintEvent(event)
+        finally:
+            if self.gpu_enabled and self.viewport() is viewport:
+                viewport.end_preview_frame()
+
     def gpu_failed(self, reason):
         if not self.gpu_enabled:
             return

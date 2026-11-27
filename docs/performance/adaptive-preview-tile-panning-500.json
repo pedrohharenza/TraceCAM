@@ -1,0 +1,24 @@
+{
+  "movements": 6108041,
+  "zoom": 3.814697265625,
+  "renderer": "Intel(R) UHD Graphics 730",
+  "method": "Board and Exposure; native paintEvent plus glFinish, excluding compositor/event latency; new tiles built during continuous pan, then same route revisited.",
+  "new_area": {
+    "samples": 80,
+    "median_ms": 3.5323499996593455,
+    "p95_ms": 11.420899998483947,
+    "max_ms": 12.569700000312878,
+    "tiles_built": 18,
+    "tile_budget_ms": 10.000000000000005
+  },
+  "revisit": {
+    "samples": 80,
+    "median_ms": 3.2888999994611368,
+    "p95_ms": 5.114100000355393,
+    "max_ms": 6.16480000098818,
+    "tiles_built": 0,
+    "tile_budget_ms": 10.000000000000005
+  },
+  "image_cache_bytes": 16224000,
+  "gpu_cache_bytes": 10631728
+}

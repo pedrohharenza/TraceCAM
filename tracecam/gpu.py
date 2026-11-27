@@ -214,6 +214,50 @@ def overview_cells(rect, raster_scale):
             for column in range(math.floor(rect.left()/size), math.ceil(rect.right()/size))]
 
 
+def cached_overview_fragments(cache, base_key, rect, backdrop=None):
+    """Cover missing sharp tiles with nearest-scale images, without overlaps."""
+    layer, bucket, color, width, dpr = base_key
+    candidates = []
+    for source, protected in ((cache, False), (backdrop, True)):
+        if source is None:
+            continue
+        for cache_key, bitmap in source.items():
+            base, column, row = cache_key
+            if base[0] != layer or base[2:] != (color, width, dpr) or (base[1] == bucket and not protected):
+                continue
+            scale = 1.25**base[1]
+            size = 256/scale
+            bounds = QRectF(column*size, row*size, size, size)
+            if bounds.intersects(rect):
+                priority = math.inf if protected else abs(base[1]-bucket)
+                candidates.append((priority, -base[1], cache_key, bitmap, bounds, scale, source))
+    candidates.sort(key=lambda item: item[:2])
+    remaining, fragments = [rect], []
+    for _, _, cache_key, bitmap, bounds, scale, source in candidates:
+        uncovered = []
+        used = False
+        for area in remaining:
+            overlap = area.intersected(bounds)
+            if overlap.isEmpty():
+                uncovered.append(area)
+                continue
+            used = True
+            fragments.append((bitmap, bounds, scale, overlap))
+            # Remove covered rectangles so older zooms cannot double-blend a line.
+            for piece in (QRectF(area.left(), area.top(), area.width(), overlap.top()-area.top()),
+                          QRectF(area.left(), overlap.bottom(), area.width(), area.bottom()-overlap.bottom()),
+                          QRectF(area.left(), overlap.top(), overlap.left()-area.left(), overlap.height()),
+                          QRectF(overlap.right(), overlap.top(), area.right()-overlap.right(), overlap.height())):
+                if not piece.isEmpty():
+                    uncovered.append(piece)
+        if used:
+            source.get(cache_key)  # keep displayed fallback tiles recently used
+        remaining = uncovered
+        if not remaining:
+            break
+    return fragments
+
+
 def select_line_detail(mesh, pixels_per_unit):
     """Keep simplification error below half a physical screen pixel."""
     selected, index = mesh, 0
@@ -277,6 +321,28 @@ void main() {
 """
 
 
+class PreviewFrameBudget:
+    """Conservative feedback controller for a 60 Hz preview, in seconds."""
+    target = 1/60
+    reserve = .002
+
+    def __init__(self):
+        self.seconds = .008
+        self.fast_frames = 0
+
+    def observe(self, elapsed):
+        if elapsed > self.target:
+            self.seconds = max(.001, self.seconds-max(.001, elapsed-self.target))
+            self.fast_frames = 0
+        elif elapsed < self.target-self.reserve:
+            self.fast_frames += 1
+            if self.fast_frames >= 3:
+                self.seconds = min(.012, self.seconds+.0005)
+                self.fast_frames = 0
+        else:
+            self.fast_frames = 0
+
+
 class GPUViewport(QOpenGLWidget):
     failed = Signal(str)
 
@@ -295,12 +361,20 @@ class GPUViewport(QOpenGLWidget):
         self.programs = {}
         self.buffers = ResourceCache(128*1024*1024, lambda buffer: buffer.destroy())
         self.overviews = ResourceCache(48*1024*1024)
+        # One fixed, board-wide low-resolution cache per solid line layer.
+        # Kept separately so detailed zooms cannot evict this coverage.
+        self.backdrops = {}
+        self.pending_backdrop = None
         self.corners = None
         self.instanced = False
         self.overview_error = ''
         self.pending_overview = None
         self.overview_update_pending = False
-        self.overview_work_used = False
+        self.overview_deadline = None
+        self.overview_segments = 0
+        self.frame_budget = PreviewFrameBudget()
+        self.frame_started = None
+        self.tile_work_requested = False
         self.render_stats = dict(segments=0, uploads=0, overview_hits=0, overview_builds=0)
         self.error = ''
         self.renderer = ''
@@ -343,18 +417,38 @@ class GPUViewport(QOpenGLWidget):
         self.programs.clear()
         self.doneCurrent()
 
+    def begin_preview_frame(self):
+        self.frame_started = time.perf_counter()
+        self.overview_deadline = None
+        self.overview_segments = 0
+        self.tile_work_requested = False
+
+    def end_preview_frame(self):
+        if self.tile_work_requested and self.context() is not None and self.isValid():
+            # Measure completed GPU work, not just CPU command submission.
+            # Only synchronize while tiles are being prepared, never idle pans.
+            self.makeCurrent()
+            try:
+                self.context().functions().glFinish()
+            finally:
+                self.doneCurrent()
+            self.frame_budget.observe(time.perf_counter()-self.frame_started)
+
     def request_overview_update(self):
         if not self.overview_update_pending:
             self.overview_update_pending = True
             QTimer.singleShot(0, self.finish_overview_update)
 
     def finish_overview_update(self):
-        self.overview_work_used = False
+        self.overview_deadline = None
+        self.overview_segments = 0
         self.overview_update_pending = False
         self.update()
 
     def clear_buffers(self):
         self.pending_overview = None
+        self.pending_backdrop = None
+        self.backdrops.clear()
         self.buffers.clear()
         self.overviews.clear()
 
@@ -459,7 +553,7 @@ class GPUViewport(QOpenGLWidget):
     def overview(self, mesh, key, painter, color, width, scale):
         """World-anchored raster tiles, built incrementally on the GL thread.
 
-        Each paint advances at most one tile by a bounded segment/time slice.
+        Each update advances tiles within one shared segment/time slice.
         Completed tiles remain usable during panning; detailed zoom uses vectors.
         """
         if self.overview_error:
@@ -483,6 +577,24 @@ class GPUViewport(QOpenGLWidget):
             self.pending_overview = None
             return False
         base_key = key, bucket, color, width, dpr
+        backdrop_key = key, color, width, dpr
+        backdrop = self.backdrops.get(backdrop_key)
+        if backdrop is None:
+            # Style changes replace the old overview rather than accumulating it.
+            for old in list(self.backdrops):
+                if old[0] == key:
+                    del self.backdrops[old]
+            backdrop = ResourceCache(16*260*260*4)
+            self.backdrops[backdrop_key] = backdrop
+        overview_bucket = math.floor(math.log(512/max(x1-x0, y1-y0, 1e-12), 1.25))
+        overview_scale = 1.25**overview_bucket
+        overview_margin = (width*dpr/2+2)/overview_scale
+        overview_bounds = QRectF(x0, y0, x1-x0, y1-y0).adjusted(
+            -overview_margin, -overview_margin, overview_margin, overview_margin)
+        overview_base = key, overview_bucket, color, width, dpr
+        background = [((overview_base, column, row), rect) for column, row, rect in
+                      overview_cells(overview_bounds, overview_scale)
+                      if backdrop.get((overview_base, column, row)) is None] if mesh.count else []
         missing = []
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -495,7 +607,8 @@ class GPUViewport(QOpenGLWidget):
                 else:
                     self.render_stats['overview_hits'] += 1
                     self.draw_overview_tile(painter, bitmap, rect, raster_scale)
-            if missing:
+            if missing or background:
+                self.tile_work_requested = True
                 # Finish an in-progress visible tile first, otherwise prioritize
                 # the center. Moving away cancels obsolete work without a queue.
                 pending_key = self.pending_overview[0] if self.pending_overview else None
@@ -503,13 +616,47 @@ class GPUViewport(QOpenGLWidget):
                 missing.sort(key=lambda cell: (cell[0] != pending_key,
                              (cell[1].center().x()-center.x())**2 +
                              (cell[1].center().y()-center.y())**2))
-                if not self.overview_work_used:
-                    self.overview_work_used = True
-                    cache_key, rect = missing[0]
+                if self.overview_deadline is None:
+                    now = time.perf_counter()
+                    self.overview_deadline = now+self.frame_budget.seconds
+                    if self.frame_started is not None:
+                        # Keep making progress even if drawing existing layers
+                        # already exceeds the frame target on this hardware.
+                        self.overview_deadline = max(now+.001, min(self.overview_deadline,
+                            self.frame_started+self.frame_budget.target-self.frame_budget.reserve))
+                # Establish complete board coverage incrementally, independent
+                # of the camera. Pan/zoom never cancels this low-resolution work.
+                pending = self.pending_backdrop[0] if self.pending_backdrop else None
+                background.sort(key=lambda cell: cell[0] != pending)
+                for background_key, rect in background:
+                    if time.perf_counter() >= self.overview_deadline:
+                        break
+                    if self.build_overview_tile(mesh, key, background_key, rect, overview_scale,
+                                                overview_margin, painter, color, width*dpr, backdrop) is None:
+                        break
+                completed = set()
+                # Share the budget across tiles AND layers. Completing a cheap
+                # tile does not waste the remainder of this update's allowance.
+                for cache_key, rect in missing:
+                    if time.perf_counter() >= self.overview_deadline:
+                        break
                     bitmap = self.build_overview_tile(mesh, key, cache_key, rect,
                                                      raster_scale, margin, painter, color, width*dpr)
-                    if bitmap is not None:
-                        self.draw_overview_tile(painter, bitmap, rect, raster_scale)
+                    if bitmap is None:
+                        break  # retain this dense tile for the next update
+                    self.draw_overview_tile(painter, bitmap, rect, raster_scale)
+                    completed.add(cache_key)
+                # Only missing cells get a temporary scaled picture. Drawing it
+                # after construction avoids showing old pixels underneath a new
+                # transparent tile (which would leave thick-line ghosting).
+                for cache_key, rect in missing:
+                    if cache_key in completed:
+                        continue
+                    for bitmap, bounds, old_scale, clip in cached_overview_fragments(self.overviews, base_key, rect, backdrop):
+                        painter.save()
+                        painter.setClipRect(clip, Qt.ClipOperation.IntersectClip)
+                        self.draw_overview_tile(painter, bitmap, bounds, old_scale)
+                        painter.restore()
                 self.request_overview_update()
         finally:
             painter.restore()
@@ -526,12 +673,15 @@ class GPUViewport(QOpenGLWidget):
         painter.restore()
 
     def build_overview_tile(self, mesh, key, cache_key, rect, raster_scale,
-                            margin, painter, color, width):
+                            margin, painter, color, width, protected_cache=None):
+        pending_name = 'pending_backdrop' if protected_cache is not None else 'pending_overview'
+        cache = protected_cache if protected_cache is not None else self.overviews
         painter.beginNativePainting()
         try:
             functions = self.context().extraFunctions()
-            if self.pending_overview is None or self.pending_overview[0] != cache_key:
-                self.pending_overview = None
+            pending = getattr(self, pending_name)
+            if pending is None or pending[0] != cache_key:
+                setattr(self, pending_name, None)
                 fbo = QOpenGLFramebufferObject(260, 260)
                 if not fbo.isValid() or not fbo.bind():
                     raise RuntimeError('Offscreen tile allocation unavailable')
@@ -539,27 +689,23 @@ class GPUViewport(QOpenGLWidget):
                 functions.glClearColor(0, 0, 0, 0)
                 functions.glClear(0x4000)
                 entries = visible_tiles(mesh, rect, margin+2/raster_scale)
-                self.pending_overview = [cache_key, fbo, entries, 0]
-            pending = self.pending_overview
+                setattr(self, pending_name, [cache_key, fbo, entries, 0])
+            pending = getattr(self, pending_name)
             fbo, entries = pending[1:3]
             fbo.bind()
             functions.glDisable(0x0C11)
             functions.glViewport(0, 0, 260, 260)
             transform = QTransform(raster_scale, 0, 0, raster_scale,
                                    2-rect.left()*raster_scale, 2-rect.top()*raster_scale)
-            deadline = time.perf_counter()+.006
-            segments = 0
             while pending[3] < len(entries):
                 index, tile = entries[pending[3]]
-                if segments and segments+tile.count > 32768:
+                if time.perf_counter() >= self.overview_deadline:
                     break
                 self._draw(tile, (key, index), transform, 260, 260, 1, color, width, False)
                 pending[3] += 1
-                segments += tile.count
+                self.overview_segments += tile.count
                 # Include actual GPU work in the budget, not just command submission.
                 functions.glFinish()
-                if segments >= 32768 or time.perf_counter() >= deadline:
-                    break
             if pending[3] < len(entries):
                 return None
             bitmap = fbo.toImage()
@@ -569,13 +715,13 @@ class GPUViewport(QOpenGLWidget):
                 bitmap.reinterpretAsFormat(QImage.Format.Format_RGBA8888_Premultiplied)
             elif bitmap.format() == QImage.Format.Format_ARGB32:
                 bitmap.reinterpretAsFormat(QImage.Format.Format_ARGB32_Premultiplied)
-            if not self.overviews.put(cache_key, bitmap, bitmap.sizeInBytes()):
+            if not cache.put(cache_key, bitmap, bitmap.sizeInBytes()):
                 raise RuntimeError('Preview tile exceeds image cache budget')
-            self.pending_overview = None
+            setattr(self, pending_name, None)
             self.render_stats['overview_builds'] += 1
             return bitmap
         except Exception as error:
-            self.pending_overview = None
+            setattr(self, pending_name, None)
             self.overview_error = str(error)
             return None
         finally:

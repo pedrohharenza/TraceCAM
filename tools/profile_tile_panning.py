@@ -1,5 +1,6 @@
 """Measure cache-boundary panning using saved 500-contour benchmark paths."""
 import os
+import argparse
 from pathlib import Path
 import sys
 import json
@@ -15,6 +16,9 @@ from profile_rendering import summary
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=ROOT/'docs/performance/preview-tile-panning-500.json')
+    args = parser.parse_args()
     folder = ROOT/'output/preview-optimizations-500'
     file = QFile(str(folder/'paths.bin'))
     assert file.open(QIODevice.OpenModeFlag.ReadOnly), 'Run profile_preview_optimizations.py first'
@@ -63,7 +67,7 @@ def main():
         for _ in range(2000):
             frame()
             builds = viewport.render_stats['overview_builds']
-            stable = stable+1 if builds == previous and viewport.pending_overview is None else 0
+            stable = stable+1 if builds == previous and viewport.pending_overview is None and viewport.pending_backdrop is None else 0
             previous = builds
             if stable >= 3:
                 return
@@ -84,11 +88,12 @@ def main():
             frame()
         values, view.samples = view.samples, None
         assert values
-        report[label] = dict(summary(values), tiles_built=viewport.render_stats['overview_builds']-builds)
+        report[label] = dict(summary(values), tiles_built=viewport.render_stats['overview_builds']-builds,
+                             tile_budget_ms=viewport.frame_budget.seconds*1000)
         settle()
     report['image_cache_bytes'] = viewport.overviews.bytes
     report['gpu_cache_bytes'] = viewport.buffers.bytes
-    destination = ROOT/'docs/performance/preview-tile-panning-500.json'
+    destination = args.output
     destination.write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2), flush=True)
     viewport.cleanup()

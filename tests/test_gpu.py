@@ -161,6 +161,118 @@ class GPUMeshTests(unittest.TestCase):
         # Exact edges should not request an unnecessary extra tile.
         self.assertEqual(len(overview_cells(QRectF(0, 0, 256, 256), 1)), 1)
 
+    def test_overview_batches_light_tiles_with_one_shared_budget(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from PySide6.QtGui import QTransform
+        from tracecam.gpu import GPUViewport, Mesh, ResourceCache, PreviewFrameBudget
+        now = [0.0]
+        built = []
+        painter = Mock()
+        painter.worldTransform.return_value = QTransform()
+        viewport = SimpleNamespace(
+            overview_error='', pending_overview=None, overview_deadline=None, overview_segments=0,
+            frame_budget=PreviewFrameBudget(), frame_started=None, backdrops={}, pending_backdrop=None,
+            devicePixelRatioF=lambda: 1, width=lambda: 1024, height=lambda: 256,
+            overviews=ResourceCache(48*1024*1024), render_stats={'overview_hits': 0},
+            draw_overview_tile=Mock(), request_overview_update=Mock(), update=Mock())
+        mesh = Mesh(b'', 0, (0, 0, 1024, 256), True)
+        def build(*args):
+            built.append(args[2])
+            now[0] += .0028
+            return object()
+        viewport.build_overview_tile = build
+        with patch('tracecam.gpu.time.perf_counter', side_effect=lambda: now[0]):
+            GPUViewport.overview(viewport, mesh, 'layer1', painter, '#ff0000', 2, 1)
+            self.assertEqual(len(built), 3)  # several cheap tiles, then yield
+            GPUViewport.overview(viewport, mesh, 'layer2', painter, '#ff0000', 2, 1)
+            self.assertEqual(len(built), 3)  # another layer cannot reset the budget
+            GPUViewport.finish_overview_update(viewport)
+            GPUViewport.overview(viewport, mesh, 'layer2', painter, '#ff0000', 2, 1)
+            self.assertEqual(len(built), 6)
+            GPUViewport.finish_overview_update(viewport)
+            def segments(*args):
+                built.append(args[2])
+                viewport.overview_segments += 16384
+                return object()
+            viewport.build_overview_tile = segments
+            GPUViewport.overview(viewport, mesh, 'layer1', painter, '#ff0000', 2, 1)
+            self.assertEqual(len(built), 10)  # no fixed segment cap; time is the limit
+            self.assertEqual(viewport.overview_segments, 65536)
+            GPUViewport.finish_overview_update(viewport)
+            viewport.build_overview_tile = Mock(return_value=None)
+            GPUViewport.overview(viewport, mesh, 'layer1', painter, '#ff0000', 2, 1)
+            viewport.build_overview_tile.assert_called_once()  # resume partial tile next update
+
+    def test_preview_budget_adapts_with_hysteresis_and_bounds(self):
+        from tracecam.gpu import PreviewFrameBudget
+        budget = PreviewFrameBudget()
+        self.assertEqual(budget.seconds, .008)
+        budget.observe(.010)
+        budget.observe(.010)
+        self.assertEqual(budget.seconds, .008)
+        budget.observe(.010)
+        self.assertAlmostEqual(budget.seconds, .0085)
+        budget.observe(.022)
+        self.assertLess(budget.seconds, .008)
+        for _ in range(100):
+            budget.observe(.100)
+        self.assertEqual(budget.seconds, .001)
+        for _ in range(100):
+            budget.observe(.005)
+        self.assertEqual(budget.seconds, .012)
+        budget.observe(.016)
+        self.assertEqual(budget.seconds, .012)
+
+    def test_zoom_fallback_uses_matching_tiles_without_overlapping_coverage(self):
+        from PySide6.QtCore import QRectF
+        from shapely.geometry import box
+        from shapely.ops import unary_union
+        from tracecam.gpu import ResourceCache, cached_overview_fragments
+        cache = ResourceCache(100)
+        base = ('exposure', 2, '#ff0000', 2, 1)
+        older = ('exposure', 0, '#ff0000', 2, 1)
+        closer = ('exposure', 1, '#ff0000', 2, 1)
+        cache.put((older, 0, 0), 'old-left', 1)
+        cache.put((older, 1, 0), 'old-right', 1)
+        cache.put((closer, 0, 0), 'closer', 1)
+        for wrong in (('other-layer', 1, '#ff0000', 2, 1), ('exposure', 1, '#00ff00', 2, 1),
+                      ('exposure', 1, '#ff0000', 3, 1), ('exposure', 1, '#ff0000', 2, 2)):
+            cache.put((wrong, 0, 0), 'wrong', 1)
+        fragments = cached_overview_fragments(cache, base, QRectF(0, 0, 512, 256))
+        self.assertEqual(fragments[0][0], 'closer')
+        self.assertNotIn('wrong', [fragment[0] for fragment in fragments])
+        regions = [box(r.left(), r.top(), r.right(), r.bottom()) for _, _, _, r in fragments]
+        self.assertAlmostEqual(sum(r.area for r in regions), 512*256)
+        self.assertAlmostEqual(unary_union(regions).area, 512*256)  # no double blend
+        # Zooming out can use higher-resolution cached tiles too.
+        out = ('exposure', -1, '#ff0000', 2, 1)
+        self.assertTrue(cached_overview_fragments(cache, out, QRectF(0, 0, 128, 128)))
+        cache.clear()
+        self.assertEqual(cached_overview_fragments(cache, base, QRectF(0, 0, 512, 256)), [])
+
+    def test_protected_overview_survives_detail_eviction_and_fills_only_gaps(self):
+        from PySide6.QtCore import QRectF
+        from tracecam.gpu import ResourceCache, cached_overview_fragments
+        detail, protected = ResourceCache(1), ResourceCache(16)
+        base = ('layer', 1, '#ff0000', 2, 1)
+        coarse = ('layer', 0, '#ff0000', 2, 1)
+        sharp = ('layer', 2, '#ff0000', 2, 1)
+        protected.put((coarse, 0, 0), 'board', 1)
+        detail.put((sharp, 0, 0), 'detail', 1)
+        rect = QRectF(0, 0, 256, 256)
+        fragments = cached_overview_fragments(detail, base, rect, protected)
+        self.assertEqual(fragments[0][0], 'detail')
+        self.assertIn('board', [f[0] for f in fragments])
+        self.assertAlmostEqual(sum(f[3].width()*f[3].height() for f in fragments), 256*256)
+        detail.clear()
+        fragments = cached_overview_fragments(detail, base, rect, protected)
+        self.assertEqual(len(fragments), 1)
+        self.assertEqual(fragments[0][0], 'board')
+        self.assertEqual(fragments[0][3], rect)
+        # Even a matching zoom must reuse protected coverage after detail eviction.
+        self.assertTrue(cached_overview_fragments(detail, coarse, rect, protected))
+
     def test_resource_cache_evicts_lru_and_releases_resources(self):
         from tracecam.gpu import ResourceCache
         disposed = []

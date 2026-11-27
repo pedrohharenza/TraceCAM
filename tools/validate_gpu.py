@@ -44,7 +44,7 @@ def main():
             app.processEvents()
             viewport = view.viewport()
             current = viewport.render_stats['overview_builds'] if view.gpu_enabled else None
-            stable = stable+1 if current == previous and viewport.pending_overview is None else 0
+            stable = stable+1 if current == previous and viewport.pending_overview is None and viewport.pending_backdrop is None else 0
             previous = current
             if stable >= 3:
                 break
@@ -105,7 +105,7 @@ def main():
     def checked_build(*args, **kwargs):
         before = viewport.render_stats['segments']
         bitmap = build_tile(*args, **kwargs)
-        assert viewport.render_stats['segments']-before <= 32768, 'Tile exceeded segment work budget'
+        assert .001 <= viewport.frame_budget.seconds <= .012, 'Adaptive budget outside limits'
         return bitmap
     viewport.build_overview_tile = checked_build
     view.display(data, {})
@@ -117,6 +117,43 @@ def main():
     assert pixel(image, 5, 3).red() > pixel(image, 5, 3).green()+30, 'Cached line missing'
     assert pixel(image, 5, 5).name() != COLORS['Exposure'], 'Overview filled a hole'
     assert pixel(image, 10, 5).name() != COLORS['Exposure'], 'Overview joined disconnected loops'
+    # Stop new raster construction to inspect the immediate zoom fallback.
+    original_build = viewport.build_overview_tile
+    viewport.build_overview_tile = lambda *args: None
+    builds = viewport.render_stats['overview_builds']
+    try:
+        for factor in (1.25, .64):
+            view.scale(factor, factor)
+            view.centerOn(5, -3)
+            image = settle()
+            color = pixel(image, 5, 3)
+            assert color.red() > color.green()+30, 'Zoom lost the cached line before sharp tiles were ready'
+            assert viewport.render_stats['overview_builds'] == builds
+    finally:
+        viewport.build_overview_tile = original_build
+    settle()
+    assert viewport.render_stats['overview_builds'] > builds, 'Zoom never replaced temporary tiles'
+    view.fit()
+    settle()
+    # Evict every detailed image and block rebuilding: whole-board coverage
+    # must still survive both on-screen and outside the previously zoomed area.
+    protected_bytes = sum(cache.bytes for cache in viewport.backdrops.values())
+    assert protected_bytes > 0
+    viewport.overviews.clear()
+    viewport.build_overview_tile = lambda *args: None
+    builds = viewport.render_stats['overview_builds']
+    try:
+        view.scale(.8, .8)
+        image = settle()
+        for x, y in ((5, 3), (15, 6)):
+            color = pixel(image, x, y)
+            assert color.red() > color.green()+30, 'Protected overview disappeared after detail eviction'
+        assert viewport.render_stats['overview_builds'] == builds
+        assert sum(cache.bytes for cache in viewport.backdrops.values()) == protected_bytes
+    finally:
+        viewport.build_overview_tile = original_build
+    view.fit()
+    settle()
     item = view.layers['Exposure']
     item.overview_enabled = False
     image = settle()
@@ -181,6 +218,8 @@ def main():
     image = settle()
     assert len(view.viewport().buffers) == 1
     assert len(view.viewport().overviews) == 0, 'Replacing the job retained old overview images'
+    assert not view.viewport().backdrops, 'Replacing the job retained the protected overview'
+    assert view.viewport().pending_backdrop is None
     assert pixel(image, 21, 21).name() == COLORS['Copper']
     # Exercise runtime fallback rather than silently accepting a blank preview.
     view.gpu_failed('validation: simulated device failure')
