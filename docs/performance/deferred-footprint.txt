@@ -1,0 +1,45 @@
+On-demand burn-footprint workflow, EVSE potencia, 2026-11-27
+
+Generate isolation in the desktop now calculates and validates the paths,
+including rounded-coordinate copper clearance, inaccessible boundaries,
+board/laser margins and movement validation. It returns a plan whose footprint
+is explicitly absent, and displays the path preview. Calculate burn footprint
+is a separate background action that uses those same generated paths.
+
+Export and diagnostic export automatically complete an absent footprint for
+the SVG. This does not require preparing its display mesh. Geometry is cached
+on the generated snapshot and reused; current edited fields are never read to
+complete an older snapshot. Source/geometry/spot changes invalidate the cache.
+Late results are discarded by revision, failures can be retried, and the
+separate preview preserves viewport center, zoom and layer visibility.
+
+The complete-generation API/CLI retains its eager default. generate_isolation
+and build_isolation accept include_footprint=False; with_burn_footprint returns
+a completed immutable plan. Existing complete-plan callers remain compatible.
+
+Native Windows GPU check (Intel UHD Graphics 730, one run):
+Import: 2.35 s.
+Path-only isolation generation: 12.50 s.
+Paths displayed from generation start: 22.34 s (includes import and meshes).
+Explicit footprint calculation and preview preparation: 21.84 s.
+Complete preview displayed: 44.28 s from generation start when the footprint
+was requested immediately after the path frame. This optional work moves to
+the separate action; requesting both removes the previous calculation overlap.
+Screenshots of both states were visually inspected in output/deferred-footprint-ui.
+
+Separate same-settings geometry comparison (one paired run, excludes import
+and display preparation): eager generation 15.82 s; deferred generation 13.14 s;
+later footprint geometry 5.14 s. The completed deferred result matches eager
+generation exactly: paths, movement fields, footprint WKB, inaccessible WKB and
+diagnostics. Its full output hash also matches the preceding implementation.
+The native UI hash uses float settings parsed from text fields, whereas the
+geometry comparison uses JSON numeric types; their repr-based hashes should
+not be compared across these two harnesses.
+
+All 91 regression tests pass, including explicit-only calculation, deferred
+exports matching complete artifacts, snapshot isolation, geometry caching,
+geometry invalidation, failures/retry, stale results and viewport preservation.
+
+Reproduce:
+.\.venv\Scripts\python tools/profile_deferred_footprint.py --output output/deferred-footprint-generation.json
+.\.venv\Scripts\python tools/profile_preview_display.py --runs 1 --output output/deferred-footprint-ui

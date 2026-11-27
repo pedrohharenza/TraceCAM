@@ -18,6 +18,27 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(AVAILABLE, 'GPU UI dependencies unavailable')
 class GPUMeshTests(unittest.TestCase):
+    def test_simplified_fill_preserves_thin_rings_gaps_and_source(self):
+        from shapely.geometry import Point
+        tolerance = .0005
+        ring = Point(0, 0).buffer(1, quad_segs=512).difference(
+            Point(0, 0).buffer(.99, quad_segs=512))
+        geometry = ring.union(box(1.0002, -.01, 1.01, .01))
+        original = geometry.wkb
+        exact = fill_mesh(geometry)
+        mesh = fill_mesh(geometry, simplify_tolerance=tolerance)
+        self.assertLess(mesh.count, exact.count / 2)
+        vertices = np.frombuffer(mesh.vertices, dtype=np.float32).reshape(-1, 3, 2).copy()
+        vertices[:, :, 1] *= -1
+        actual = unary_union([Polygon(triangle) for triangle in vertices])
+        self.assertTrue(actual.is_valid)
+        self.assertEqual(len(actual.geoms), 2)
+        self.assertEqual(sum(len(p.interiors) for p in actual.geoms), 1)
+        self.assertFalse(actual.covers(Point(0, 0)))
+        self.assertFalse(actual.covers(Point(1.0001, 0)))
+        self.assertLessEqual(geometry.boundary.hausdorff_distance(actual.boundary), tolerance + 1e-6)
+        self.assertEqual(geometry.wkb, original)
+
     def test_line_detail_is_subpixel_and_preserves_separate_loops(self):
         import math
         from PySide6.QtGui import QPainterPath

@@ -48,7 +48,7 @@ def _fill_parts(geometry, vertex_limit=4096, depth=0):
         yield from _fill_parts(geometry.intersection(cell), vertex_limit, depth+1)
 
 
-def fill_mesh(geometry, *, vertex_limit=4096):
+def fill_mesh(geometry, *, vertex_limit=4096, simplify_tolerance=0):
     """Constrained triangles preserve polygon boundaries and interior holes."""
     from shapely import constrained_delaunay_triangles, get_coordinates, is_valid, make_valid
     # Buffer unions can contain touching rings. Repair only this display copy;
@@ -57,6 +57,9 @@ def fill_mesh(geometry, *, vertex_limit=4096):
         geometry = make_valid(geometry)
     chunks = []
     for part in _fill_parts(geometry, vertex_limit):
+        if simplify_tolerance:
+            # Bound simplification cost by working on the spatial pieces.
+            part = part.simplify(simplify_tolerance, preserve_topology=True)
         coordinates = get_coordinates(constrained_delaunay_triangles(part))
         if len(coordinates):
             chunks.append(coordinates.reshape(-1, 4, 2)[:, :3].reshape(-1, 2))

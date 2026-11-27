@@ -1,0 +1,78 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "settings": {
+    "board_x": 4.0,
+    "board_y": 4.0,
+    "board_width": 181.0,
+    "board_height": 166.0,
+    "origin_x": 5,
+    "origin_y": 5,
+    "feed": 600,
+    "power": 200,
+    "contour_count": 5,
+    "contour_offset": 0.01,
+    "passes": 1
+  },
+  "runs": [
+    {
+      "workers": 1,
+      "isolation_s": 29.239038000000164,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5",
+      "loops": 3335,
+      "movements": 705577,
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ]
+    },
+    {
+      "workers": 2,
+      "isolation_s": 26.83436800000004,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5",
+      "loops": 3335,
+      "movements": 705577,
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ]
+    },
+    {
+      "workers": 4,
+      "isolation_s": 26.286908799999992,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5",
+      "loops": 3335,
+      "movements": 705577,
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ]
+    },
+    {
+      "workers": 4,
+      "isolation_s": 25.759011099999952,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5",
+      "loops": 3335,
+      "movements": 705577,
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ]
+    },
+    {
+      "workers": 2,
+      "isolation_s": 26.803689400000167,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5",
+      "loops": 3335,
+      "movements": 705577,
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ]
+    },
+    {
+      "workers": 1,
+      "isolation_s": 27.759601900000007,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5",
+      "loops": 3335,
+      "movements": 705577,
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ]
+    }
+  ]
+}

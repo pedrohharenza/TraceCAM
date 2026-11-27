@@ -1,0 +1,40 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "runs": [
+    {
+      "workers": 1,
+      "seconds": 7.929916200000662,
+      "valid": false,
+      "difference_area_mm2": 0.0,
+      "area_mm2": 794.2169241966895
+    },
+    {
+      "workers": 2,
+      "seconds": 6.864734900000258,
+      "valid": false,
+      "difference_area_mm2": 8.488821832248256e-19,
+      "area_mm2": 794.2169241965845
+    },
+    {
+      "workers": 4,
+      "seconds": 5.256673400000182,
+      "valid": false,
+      "difference_area_mm2": 8.488821832248256e-19,
+      "area_mm2": 794.2169241965858
+    },
+    {
+      "workers": 4,
+      "seconds": 5.23158390000026,
+      "valid": false,
+      "difference_area_mm2": 8.488821832248256e-19,
+      "area_mm2": 794.2169241965858
+    },
+    {
+      "workers": 1,
+      "seconds": 7.859592699999666,
+      "valid": false,
+      "difference_area_mm2": 0.0,
+      "area_mm2": 794.2169241966895
+    }
+  ]
+}

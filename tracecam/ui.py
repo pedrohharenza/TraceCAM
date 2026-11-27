@@ -27,6 +27,7 @@ from .cli import build_isolation, isolation_artifacts, parse_isolation_config, p
 from .core import Calibration, Expose, Machine, MotionJob, Travel, generate, validate_moves
 from .export import gcode, svg
 from .gerber import load_copper
+from .isolation import with_burn_footprint
 
 
 DEFAULTS = {
@@ -350,7 +351,10 @@ def gpu_display(result, geometries):
     try:
         from .gpu import fill_mesh, line_mesh
         result['gpu_meshes'] = {
-            name: fill_mesh(geometries[name]) if name in geometries
+            # Half a micron of display error; manufacturing geometry and the
+            # exact CPU fallback paths are retained. Copper stays unsimplified.
+            name: fill_mesh(geometries[name], simplify_tolerance=0.0005
+                            if name == 'Burn footprint' else 0) if name in geometries
             else line_mesh(path, lod=True) if name == 'Exposure' else line_mesh(path)
             for name, path in result['layers'].items()}
     except Exception as error:
@@ -363,7 +367,7 @@ class IsolationCache:
     def __init__(self):
         self.key = self.value = self.display = None
 
-    def build(self, source, config, on_progress=None):
+    def build(self, source, config, on_progress=None, *, include_footprint=True):
         machine, settings = parse_isolation_config(config)
         if settings.power > machine.max_power:
             raise ValueError('isolation power exceeds machine max_power')
@@ -371,10 +375,14 @@ class IsolationCache:
                              if k not in ('feed', 'power', 'passes')}
         key = (sha256(Path(source).read_bytes()).digest(), asdict(machine), geometry_settings)
         if key != self.key:
-            copper, plan, _ = build_isolation(source, config, on_progress=on_progress)
+            copper, plan, _ = build_isolation(source, config, on_progress=on_progress,
+                                              include_footprint=include_footprint)
             self.key, self.value, self.display = key, (copper, plan), None
             return copper, plan, settings
         copper, base = self.value
+        if include_footprint and base.footprint is None:
+            base = with_burn_footprint(base)
+            self.value = copper, base
         if on_progress:
             on_progress(60, 'Reusing paths and updating motion commands')
         moves = []
@@ -392,8 +400,71 @@ class IsolationCache:
         return copper, replace(base, job=job, issues=tuple(dict.fromkeys(issues))), settings
 
 
+class IsolationSnapshot:
+    """Lazy geometry belongs to the generated snapshot, never live UI settings."""
+    def __init__(self, source, copper, plan, settings, cache, display_key):
+        self.source, self.copper, self.plan, self.settings = source, copper, plan, settings
+        self.cache, self.display_key = cache, display_key
+
+    def matches_cache(self):
+        return (self.cache is not None and self.cache.value is not None
+                and self.cache.value[0] is self.copper
+                and self.cache.value[1].paths is self.plan.paths)
+
+    def complete(self):
+        self.plan = with_burn_footprint(self.plan)
+        if self.matches_cache():
+            copper, base = self.cache.value
+            self.cache.value = copper, replace(base, footprint=self.plan.footprint)
+        return self.plan
+
+    def artifacts(self):
+        return isolation_artifacts(self.source, self.copper, self.complete(), self.settings)
+
+    def gcode_artifacts(self):
+        if self.plan.issues:
+            raise ValueError('Isolation is blocked: ' + '; '.join(self.plan.issues))
+        # G-code depends only on validated movements, not the covered-area geometry.
+        return {'isolation.gcode': gcode(self.plan.job)}
+
+    def display(self, base, gpu, on_progress=None):
+        progress = on_progress or (lambda value, stage: None)
+        started = perf_counter()
+        progress(0, 'Calculating burn footprint')
+        plan = self.complete()
+        progress(70, 'Preparing burn-footprint preview')
+        path = painter_path(plan.footprint)
+        detail = dict(layers={'Burn footprint': path})
+        if gpu:
+            gpu_display(detail, {'Burn footprint': plan.footprint})
+        result = dict(base, layers={**base['layers'], 'Burn footprint': path},
+                      footprint_tiles=() if gpu else footprint_tiles(plan.footprint, path),
+                      footprint_ready=True, preserve_view=True)
+        if gpu:
+            result['gpu_meshes'] = {**base.get('gpu_meshes', {}), **detail.get('gpu_meshes', {})}
+            if 'gpu_error' in detail:
+                result['gpu_error'] = detail['gpu_error']
+        result.pop('footprint_factory', None)
+        result['footprint_seconds'] = perf_counter()-started
+        if self.matches_cache():
+            self.cache.display = self.display_key, dict(result)
+        progress(100, 'Burn-footprint preview ready')
+        return result
+
+
+def attach_isolation_snapshot(result, source, copper, plan, settings, cache, display_key, gpu):
+    snapshot = IsolationSnapshot(source, copper, plan, settings, cache, display_key)
+    result['artifact_factory'] = snapshot.artifacts
+    result['gcode_factory'] = snapshot.gcode_artifacts
+    result['footprint_ready'] = 'Burn footprint' in result['layers']
+    result.pop('footprint_factory', None)
+    if not result['footprint_ready']:
+        base = dict(result)
+        result['footprint_factory'] = lambda on_progress=None: snapshot.display(base, gpu, on_progress)
+
+
 def prepare(source, config, operation, gpu=False, on_paths=None, cache=None, defer_exports=False,
-            on_progress=None):
+            on_progress=None, defer_footprint=False):
     """Worker-only pipeline. Returned artifacts are a snapshot of this job."""
     if operation == 'preview':
         machine, settings = parse_isolation_config(config)
@@ -411,15 +482,18 @@ def prepare(source, config, operation, gpu=False, on_paths=None, cache=None, def
         started = perf_counter()
         progress = on_progress or (lambda value, stage: None)
         progress(0, 'Starting isolation')
-        copper, plan, settings = (cache.build(source, config, on_progress=on_progress) if cache is not None
-                                  else build_isolation(source, config, on_progress=on_progress))
+        copper, plan, settings = (cache.build(source, config, on_progress=on_progress,
+                                             include_footprint=not defer_footprint) if cache is not None
+                                  else build_isolation(source, config, on_progress=on_progress,
+                                                       include_footprint=not defer_footprint))
         generation_seconds = perf_counter() - started
         progress(80, 'Preparing isolation path preview')
-        display_key = (gpu, settings.passes)
+        display_key = (gpu, settings.passes, defer_footprint)
         if cache is not None and cache.display is not None and cache.display[0] == display_key:
-            result = dict(cache.display[1], issues=list(plan.issues), ready=not plan.issues)
+            result = dict(cache.display[1], issues=list(plan.issues)+['Warning: '+w for w in plan.warnings],
+                          blocking_issues=list(plan.issues), warnings=list(plan.warnings), ready=not plan.issues)
             result['artifacts'] = {}
-            result['artifact_factory'] = lambda: isolation_artifacts(source, copper, plan, settings)
+            attach_isolation_snapshot(result, source, copper, plan, settings, cache, display_key, gpu)
             if not defer_exports:
                 result['artifacts'] = result['artifact_factory']()
             result.update(generation_seconds=generation_seconds, preview_seconds=perf_counter()-started)
@@ -429,12 +503,23 @@ def prepare(source, config, operation, gpu=False, on_paths=None, cache=None, def
                   'Problems': painter_path(plan.inaccessible)}
         layers['Exposure'], layers['Travel'] = motion_paths(plan.job)
         result = dict(layers=layers, artifacts={},
-                    issues=list(plan.issues), regions=problem_regions(plan.inaccessible), ready=not plan.issues,
+                    issues=list(plan.issues)+['Warning: '+w for w in plan.warnings],
+                    blocking_issues=list(plan.issues), warnings=list(plan.warnings),
+                    regions=problem_regions(plan.inaccessible), ready=not plan.issues,
                     import_warnings=list(copper.warnings),
                     summary=f'{plan.contour_count} contour levels • {len(plan.paths)} loops • {len(plan.job.moves):,} movements')
         if gpu:
             gpu_display(result, {'Copper': plan.copper})
         result['generation_seconds'] = generation_seconds
+        if defer_footprint:
+            attach_isolation_snapshot(result, source, copper, plan, settings, cache, display_key, gpu)
+            if not defer_exports:
+                result['artifacts'] = result['artifact_factory']()
+            result['preview_seconds'] = perf_counter()-started
+            if cache is not None:
+                cache.display = display_key, dict(result)
+            progress(100, 'Isolation paths ready; burn footprint not calculated')
+            return result
         if on_paths is not None:
             # Publish a separate snapshot: queued signals must never observe
             # dictionaries that the worker subsequently mutates.
@@ -450,9 +535,9 @@ def prepare(source, config, operation, gpu=False, on_paths=None, cache=None, def
             result['gpu_meshes'] = {**result.get('gpu_meshes', {}), **detail.get('gpu_meshes', {})}
             if 'gpu_error' in detail:
                 result['gpu_error'] = detail['gpu_error']
+        attach_isolation_snapshot(result, source, copper, plan, settings, cache, display_key, gpu)
         if cache is not None:
             cache.display = (display_key, dict(result))
-        result['artifact_factory'] = lambda: isolation_artifacts(source, copper, plan, settings)
         if not defer_exports:
             result['artifacts'] = result['artifact_factory']()
         result['preview_seconds'] = perf_counter() - started
@@ -526,6 +611,7 @@ class BoardView(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setMouseTracking(True)
         self.layers = {}
         self.gpu_enabled = False
@@ -821,7 +907,11 @@ class MainWindow(QMainWindow):
         self.generate_button.setObjectName('generate')
         left_layout.addWidget(self.preview_button)
         left_layout.addWidget(self.generate_button)
-        self.export_button = QPushButton('Export job…')
+        self.footprint_button = QPushButton('Calculate burn footprint')
+        self.footprint_button.setEnabled(False)
+        self.footprint_button.clicked.connect(self.calculate_footprint)
+        left_layout.addWidget(self.footprint_button)
+        self.export_button = QPushButton('Export G-code…')
         self.export_button.setEnabled(False)
         self.export_button.clicked.connect(lambda: self.export_result(False))
         self.diagnostics_button = QPushButton('Save diagnostic preview…')
@@ -904,6 +994,27 @@ class MainWindow(QMainWindow):
             self.export_button.setEnabled(False)
             self.diagnostics_button.setEnabled(False)
             self.summary.setText('Settings changed — displayed geometry is stale. Regenerate before export.')
+            self.refresh_footprint_controls()
+
+    def refresh_footprint_controls(self):
+        if not hasattr(self, 'footprint_button'):
+            return
+        isolation = self.mode.currentText() == 'Isolation'
+        self.footprint_button.setVisible(isolation)
+        self.footprint_button.setEnabled(bool(isolation and not self.busy and self.result
+                                              and self.result.get('footprint_factory')))
+        if hasattr(self, 'checks') and 'Burn footprint' in self.checks:
+            label = 'Burn footprint'
+            if isolation and not (self.result and self.result.get('footprint_ready')):
+                label += ' (stale)' if self.result is None and 'Burn footprint' in self.view.layers else ' (not calculated)'
+            self.checks['Burn footprint'].setText(label)
+
+    def calculate_footprint(self):
+        if self.busy or not self.result or not self.result.get('footprint_factory'):
+            return
+        snapshot = self.result
+        self.submit(lambda on_paths, on_progress: snapshot['footprint_factory'](on_progress),
+                    'Calculating burn footprint…', progressive=True, determinate=True)
 
     def mode_changed(self, *_):
         calibration = self.mode.currentText() == 'Calibration'
@@ -1006,11 +1117,13 @@ class MainWindow(QMainWindow):
         use_gpu = self.view.gpu_enabled
         self.paths_revision = None
         self.submit(lambda on_paths, on_progress: prepare(source, config, operation, gpu=use_gpu, on_paths=on_paths,
-                                            cache=self.isolation_cache, defer_exports=True, on_progress=on_progress),
+                                            cache=self.isolation_cache, defer_exports=True, on_progress=on_progress,
+                                            defer_footprint=True),
                     'Generating…', progressive=True, determinate=operation == 'isolation')
 
     def submit(self, function, message, progressive=False, determinate=False):
         self.busy = True
+        self.refresh_footprint_controls()
         self.generate_button.setEnabled(False)
         self.preview_button.setEnabled(False)
         self.export_button.setEnabled(False)
@@ -1047,7 +1160,13 @@ class MainWindow(QMainWindow):
         if 'generation_seconds' in result:
             text += f" • Paths calculated in {result['generation_seconds']:.1f} s"
         if 'preview_seconds' in result:
-            text += f" • Full preview ready in {result['preview_seconds']:.1f} s"
+            label = ('Path preview ready' if result.get('footprint_ready') is False or 'footprint_seconds' in result
+                     else 'Full preview ready')
+            text += f" • {label} in {result['preview_seconds']:.1f} s"
+        if result.get('footprint_ready') is False:
+            text += ' • Burn footprint not calculated'
+        if 'footprint_seconds' in result:
+            text += f" • Burn footprint prepared in {result['footprint_seconds']:.1f} s"
         return text
 
     @Slot(int, object)
@@ -1057,7 +1176,7 @@ class MainWindow(QMainWindow):
         self.paths_revision = revision
         self.view.display(result, {name: check.isChecked() for name, check in self.checks.items()})
         self.summary.setText(self.result_summary(result) + ' • Preparing orange burn area…' +
-                             (' • G-code blocked' if result['issues'] else ''))
+                             (' • G-code blocked' if result.get('blocking_issues', result['issues']) else ''))
         self.issues.clear()
         for message in result.get('import_warnings', []):
             self.issues.addItem(f'Import note: {message}')
@@ -1080,14 +1199,20 @@ class MainWindow(QMainWindow):
             return
         if error:
             self.show_error(error)
+            self.refresh_footprint_controls()
+            self.export_button.setEnabled(bool(self.result and self.result['ready']))
+            self.diagnostics_button.setEnabled(bool(self.result and
+                                                    (self.result['artifacts'] or self.result.get('artifact_factory'))))
             return
         if isinstance(result, str):
             self.statusBar().showMessage(f'Exported to {result}')
         else:
             self.result = result
             self.view.display(result, {name: check.isChecked() for name, check in self.checks.items()},
-                              fit=self.paths_revision != revision)
-            self.summary.setText(self.result_summary(result) + (' • G-code blocked' if result['issues'] else ''))
+                              fit=not result.get('preserve_view', False) and self.paths_revision != revision)
+            blocked = bool(result.get('blocking_issues', result['issues']))
+            self.summary.setText(self.result_summary(result) + (' • G-code blocked' if blocked else
+                                 ' • Review isolation warnings' if result.get('warnings') else ''))
             self.issues.clear()
             for message in result.get('import_warnings', []):
                 self.issues.addItem(f'Import note: {message}')
@@ -1102,10 +1227,12 @@ class MainWindow(QMainWindow):
                 self.issues.addItem('Geometry checks passed. Use calibrated process settings.' if result['ready'] else 'Generate isolation to check paths and accessibility.')
             elif not result['regions']:
                 self.issues.addItem('No localized boundary available for this diagnostic; inspect the full board.')
-            self.statusBar().showMessage('G-code blocked; diagnostic preview can be saved.' if result['issues'] else 'Ready')
+            self.statusBar().showMessage('G-code blocked; diagnostic preview can be saved.' if blocked else
+                                        'Ready; review isolation warnings.' if result.get('warnings') else 'Ready')
         self.export_button.setEnabled(bool(self.result and self.result['ready']))
         self.diagnostics_button.setEnabled(bool(self.result and
                                                (self.result['artifacts'] or self.result.get('artifact_factory'))))
+        self.refresh_footprint_controls()
 
     def export_result(self, diagnostics):
         if self.busy or not self.result or (not diagnostics and not self.result['ready']):
@@ -1123,14 +1250,19 @@ class MainWindow(QMainWindow):
         output = Path(parent) / name
         snapshot = self.result
         def save():
-            artifacts = (snapshot['artifact_factory']() if snapshot.get('artifact_factory')
-                         else dict(snapshot['artifacts']))
             if diagnostics:
+                artifacts = (snapshot['artifact_factory']() if snapshot.get('artifact_factory')
+                             else dict(snapshot['artifacts']))
                 artifacts = {key: value for key, value in artifacts.items() if not key.endswith('.gcode')}
                 if 'report.json' in artifacts:
                     report = json.loads(artifacts['report.json'])
                     report['gcode_exported'] = False
                     artifacts['report.json'] = json.dumps(report, indent=2) + '\n'
+            else:
+                artifacts = (snapshot['gcode_factory']() if snapshot.get('gcode_factory') else
+                             {key: value for key, value in snapshot['artifacts'].items() if key.endswith('.gcode')})
+                if not artifacts:
+                    raise ValueError('No validated G-code is available; generate the job first.')
             publish_artifacts(artifacts, output)
             return str(output)
         self.submit(save, 'Exporting generated snapshot…')

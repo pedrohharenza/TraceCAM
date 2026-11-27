@@ -1,0 +1,40 @@
+Spatially grouped burn footprints, EVSE potencia, 2026-11-27
+
+Implementation partitions whole normalized paths by spatial center, balancing
+coordinate counts. Up to four groups run union-plus-buffer concurrently, using
+the original unit-radius buffer and 64 quadrant segments. Their areas are
+unioned and then scaled to the original elliptical spot dimensions. Paths are
+never clipped. Jobs with fewer than 20,000 coordinates use the original single
+calculation; worker count is also limited by CPU count and path count.
+
+Five contours, 0.01 mm spacing, 0.02 x 0.01 mm spot; example settings with a
+1 mm artwork margin. Source hash is recorded in the JSON results.
+
+Complete footprint calculation, including grouping, worker startup, all
+buffers, final merge and scaling; validation excluded from these timings:
+1 worker: 7.93 and 7.86 seconds (mean 7.89).
+2 workers: 6.86 seconds (one exploratory run).
+4 workers: 5.26 and 5.23 seconds (mean 5.24).
+The four-worker result takes about 34% less time.
+
+A separate full-generation comparison, retaining concurrent inaccessible
+checks in both cases, measured 19.28 seconds before and 16.74 seconds after
+(about 13% less time). This is one paired measurement, not a repeated average.
+Import, preview preparation and output comparisons are excluded.
+
+Paths, movements, inaccessible geometry and diagnostic messages matched
+exactly. Footprint polygon ordering changes after merging, so byte-identical
+WKB is not expected. The symmetric difference of covered area was
+8.49e-19 square millimeters. Both the original and grouped world-coordinate
+EVSE footprints have validity issues; make_valid was applied only to copies
+used for this coverage comparison, outside the timed calculation. The existing
+GPU display repair remains unchanged. The implementation introduces no new
+curve tolerance or simplification.
+
+All 85 regression tests passed, including whole-path partitioning,
+deterministic groups, crossings, overlaps, holes, elliptical scaling,
+serial/parallel checks and the existing export/preview tests.
+
+Reproduce:
+.\.venv\Scripts\python tools/profile_footprint_groups.py examples/gerber/EVSE_potencia.GTL --output output/footprint-groups.json
+.\.venv\Scripts\python tools/profile_footprint_groups.py examples/gerber/EVSE_potencia.GTL --output output/footprint-groups-generation.json --generation-only

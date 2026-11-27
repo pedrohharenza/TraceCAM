@@ -1,0 +1,35 @@
+Parallel final geometry, EVSE potencia, 2026-11-27
+
+Burn-footprint calculation now runs on one additional worker while the
+calling thread checks inaccessible copper boundaries. Both results are joined
+before motion validation and returning a plan. Worker failures propagate;
+progress callbacks remain on the calling thread. The contour thread pool has
+already closed before this phase begins.
+
+Two runs per mode, ordered sequential/parallel/parallel/sequential. Existing
+four-worker contour calculation and top-level Shapely simplification were used
+in both modes. Example settings and source hash are in parallel-geometry.json.
+No other tests or benchmarks ran concurrently. Times exclude Gerber import,
+preview preparation, hashing and exports.
+
+                              Sequential     Parallel
+Final geometry, mean              11.05 s       8.98 s
+Full generation, mean             22.85 s      21.04 s
+Full generation, run 1            22.64 s      21.26 s
+Full generation, run 2            23.07 s      20.81 s
+
+About 19% less time for final geometry and 8% less time for full generation
+in this comparison. Timing varies between runs; simultaneous geometry work
+still shares CPU and memory resources.
+
+All four full-output hashes match the previous implementation, including
+paths, movements, footprint, inaccessible geometry and diagnostics. All 83
+regression tests pass, including serial/parallel equality for ordinary shapes,
+holes and narrow gaps, verified overlap, callback thread affinity and failure
+propagation from either calculation.
+
+Reproduce:
+.\.venv\Scripts\python tools/profile_parallel_geometry.py examples/gerber/EVSE_potencia.GTL --output output/parallel-geometry.json
+
+The stage profiler now labels progress intervals as overlapping calculations
+and remaining join time, rather than presenting them as independent stages.

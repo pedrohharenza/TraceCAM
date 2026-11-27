@@ -103,8 +103,12 @@ def main(argv=None):
                 print(f'Isolation blocked: preview and report exported to {args.output}; no G-code written.')
                 for issue in plan.issues:
                     print(f'  {issue}')
+                for warning in plan.warnings:
+                    print(f'  Warning: {warning}')
                 return 2
             print(f'Exported {len(plan.paths)} isolation loops and {len(plan.job.moves)} movements to {args.output}')
+            for warning in plan.warnings:
+                print(f'  Warning: {warning}')
             return 0
         if args.command == 'preview-gerber':
             copper = export_copper(args.input, args.output, origin=args.origin, work_area=args.work_area)
@@ -141,7 +145,7 @@ def parse_isolation_config(config):
     return machine, settings
 
 
-def build_isolation(source, config, on_progress=None):
+def build_isolation(source, config, on_progress=None, *, include_footprint=True):
     machine, settings = parse_isolation_config(config)
     from .gerber import load_copper
     from .isolation import generate_isolation
@@ -149,18 +153,20 @@ def build_isolation(source, config, on_progress=None):
         on_progress(5, 'Reading copper artwork')
     copper = load_copper(source, origin=(settings.origin_x, settings.origin_y),
                          work_area=(machine.width, machine.height))
-    plan = generate_isolation(copper, machine, settings, on_progress=on_progress)
+    plan = generate_isolation(copper, machine, settings, on_progress=on_progress,
+                              include_footprint=include_footprint)
     return copper, plan, settings
 
 
 def isolation_artifacts(source, copper, plan, settings):
-    from .isolation import preview
+    from .isolation import preview, with_burn_footprint
+    plan = with_burn_footprint(plan)
     report = {'source': Path(source).name, 'source_sha256': copper.source_hash,
               'file_function': copper.file_function, 'file_polarity': copper.file_polarity,
               'import_warnings': copper.warnings,
               'source_bounds': copper.source_bounds, 'translation': copper.translation,
               'units': 'mm', 'mirrored': False, 'gcode_exported': not plan.issues,
-              'issues': plan.issues, 'contours': plan.contour_count,
+              'issues': plan.issues, 'warnings': plan.warnings, 'contours': plan.contour_count,
               'contour_offset_mm': settings.contour_offset, 'passes': settings.passes, 'loops': len(plan.paths),
               'movements': len(plan.job.moves), 'inaccessible_boundary_mm': plan.inaccessible.length,
               'note': 'Unused copper remains. Contour offset is physical mm; loops can merge or disappear in tight spaces.'}

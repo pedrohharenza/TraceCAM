@@ -91,7 +91,8 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(self.window.progress_timer.isActive())
         self.assertTrue(self.window.progress.isHidden())
         self.assertIn('Paths calculated in', self.window.summary.text())
-        self.assertIn('Full preview ready in', self.window.summary.text())
+        self.assertIn('Path preview ready in', self.window.summary.text())
+        self.assertIn('Burn footprint not calculated', self.window.summary.text())
 
     def test_cached_jobs_match_fresh_exports_and_revalidate_process_settings(self):
         from tracecam.ui import IsolationCache
@@ -187,14 +188,12 @@ class DesktopTests(unittest.TestCase):
         self.window.show()
         with patch('tracecam.ui.footprint_tiles', side_effect=delayed):
             self.window.start_generation('isolation')
+            self.wait()
+            self.assertTrue(self.window.footprint_button.isEnabled())
+            self.window.calculate_footprint()
             try:
-                deadline = time.monotonic() + 10
-                while self.window.paths_revision is None and time.monotonic() < deadline:
-                    self.app.processEvents()
-                    time.sleep(.01)
-                self.assertEqual(self.window.paths_revision, self.window.revision)
                 self.assertTrue(self.window.busy)
-                self.assertIsNone(self.window.result)
+                self.assertIsNotNone(self.window.result)
                 self.assertFalse(self.window.export_button.isEnabled())
                 self.assertIn('Exposure', self.window.view.layers)
                 self.assertNotIn('Burn footprint', self.window.view.layers)
@@ -216,6 +215,78 @@ class DesktopTests(unittest.TestCase):
         # Progress visibility and wrapped timing text slightly resize the viewport.
         self.assertLess((after-before).manhattanLength() * zoom, 8)
         self.assertTrue(self.window.export_button.isEnabled())
+
+    def test_desktop_footprint_is_explicit_and_reuses_generated_paths(self):
+        from tracecam import isolation, ui
+        with patch.object(isolation, '_burn_footprint', wraps=isolation._burn_footprint) as burn, \
+                patch.object(ui, 'build_isolation', wraps=ui.build_isolation) as build:
+            self.window.start_generation('isolation')
+            self.wait()
+            burn.assert_not_called()
+            self.assertNotIn('Burn footprint', self.window.view.layers)
+            self.assertIn('not calculated', self.window.checks['Burn footprint'].text())
+            self.assertTrue(self.window.export_button.isEnabled())
+            self.assertTrue(self.window.footprint_button.isEnabled())
+            self.window.calculate_footprint()
+            self.wait()
+            self.assertEqual(burn.call_count, 1)
+            self.assertEqual(build.call_count, 1)
+            self.assertIn('Burn footprint', self.window.view.layers)
+            self.assertTrue(self.window.result['footprint_ready'])
+            self.assertFalse(self.window.footprint_button.isEnabled())
+            self.window.fields['isolation', 'feed'].setText('700')
+            self.assertFalse(self.window.footprint_button.isEnabled())
+            self.window.start_generation('isolation')
+            self.wait()
+            self.assertEqual(burn.call_count, 1)
+            self.assertEqual(build.call_count, 1)
+            self.assertTrue(self.window.result['footprint_ready'])
+            self.window.fields['machine', 'laser_spot_x'].setText('.03')
+            self.window.start_generation('isolation')
+            self.wait()
+            self.assertEqual(build.call_count, 2)
+            self.assertNotIn('Burn footprint', self.window.view.layers)
+            self.assertTrue(self.window.footprint_button.isEnabled())
+
+    def test_deferred_export_calculates_footprint_once_from_snapshot(self):
+        from tracecam import isolation, ui
+        expected = prepare(self.source, self.config, 'isolation')['artifacts']
+        for gpu in (False, True):
+            with patch.object(isolation, '_burn_footprint', wraps=isolation._burn_footprint) as burn:
+                result = prepare(self.source, self.config, 'isolation', defer_exports=True,
+                                 defer_footprint=True, gpu=gpu)
+                burn.assert_not_called()
+                self.assertFalse(result['footprint_ready'])
+                self.assertEqual(result['artifact_factory'](), expected)
+                self.assertEqual(result['artifact_factory'](), expected)
+                self.assertEqual(burn.call_count, 1)
+                full = result['footprint_factory']()
+                self.assertEqual(burn.call_count, 1)
+                self.assertNotIn('Burn footprint', result['layers'])
+                self.assertIn('Burn footprint', full['layers'])
+                self.assertEqual(full['artifact_factory'](), expected)
+                if gpu:
+                    self.assertNotIn('gpu_error', full)
+                    self.assertIn('Burn footprint', full['gpu_meshes'])
+
+    def test_failed_footprint_can_be_retried_and_stale_result_is_ignored(self):
+        from tracecam import isolation
+        self.window.start_generation('isolation')
+        self.wait()
+        original = self.window.result
+        with patch.object(isolation, '_burn_footprint', side_effect=ValueError('footprint failed')):
+            self.window.calculate_footprint()
+            self.wait()
+        self.assertIs(self.window.result, original)
+        self.assertTrue(self.window.footprint_button.isEnabled())
+        self.assertTrue(self.window.export_button.isEnabled())
+        self.window.calculate_footprint()
+        self.wait()
+        full, revision = self.window.result, self.window.revision
+        self.window.fields['isolation', 'contour_count'].setText('2')
+        self.window.completed(revision, full, '')
+        self.assertIsNone(self.window.result)
+        self.assertFalse(self.window.footprint_button.isEnabled())
 
     def test_stale_paths_and_closing_window_ignore_partial_preview(self):
         partials = []
@@ -442,18 +513,36 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(view.verticalScrollBar().isVisible())
             self.assertGreaterEqual(view.grid_spacing() * view.transform().m11(), 35)
 
-    def test_blocked_job_has_diagnostics_and_navigation(self):
+    def test_warning_job_allows_export_and_preserves_navigation(self):
         config = self.config
         config['machine']['laser_spot_x'] = .2
         config['machine']['laser_spot_y'] = .1
         result = prepare(ROOT / 'examples/gerber/PCB_Project-Top Layer.gbr', config, 'isolation')
         self.window.completed(self.window.revision, result, '')
-        self.assertFalse(self.window.export_button.isEnabled())
+        self.assertTrue(self.window.export_button.isEnabled())
         self.assertTrue(self.window.diagnostics_button.isEnabled())
-        self.assertNotIn('isolation.gcode', result['artifacts'])
+        self.assertIn('isolation.gcode', result['artifacts'])
+        self.assertIn('isolation.gcode', result['gcode_factory']())
+        self.assertTrue(result['warnings'])
+        self.assertFalse(result['blocking_issues'])
         self.assertTrue(result['regions'])
         self.window.issues.setCurrentRow(len(result['issues']))
         self.assertTrue(self.window.view.layers['Problems'].isVisible())
+
+    def test_invalid_feed_still_blocks_export_with_boundary_warnings(self):
+        config = self.config
+        config['machine']['laser_spot_x'] = .2
+        config['machine']['laser_spot_y'] = .1
+        config['isolation']['feed'] = .00001
+        result = prepare(ROOT / 'examples/gerber/PCB_Project-Top Layer.gbr', config, 'isolation',
+                         defer_exports=True, defer_footprint=True)
+        self.window.completed(self.window.revision, result, '')
+        self.assertFalse(self.window.export_button.isEnabled())
+        self.assertTrue(result['warnings'])
+        self.assertTrue(result['blocking_issues'])
+        self.assertTrue(result['regions'])
+        with self.assertRaisesRegex(ValueError, 'Isolation is blocked'):
+            result['gcode_factory']()
 
     def test_calibration_and_preview_modes(self):
         result = prepare(self.source, self.config, 'preview')
@@ -468,8 +557,9 @@ class DesktopTests(unittest.TestCase):
         self.assertIn('calibration.gcode', self.window.result['artifacts'])
 
     def test_diagnostic_export_omits_gcode_and_reports_it(self):
-        result = prepare(self.source, self.config, 'isolation')
-        self.window.completed(self.window.revision, result, '')
+        self.window.start_generation('isolation')
+        self.wait()
+        self.assertFalse(self.window.result['footprint_ready'])
         with tempfile.TemporaryDirectory() as folder:
             with patch('tracecam.ui.QFileDialog.getExistingDirectory', return_value=folder), \
                  patch('tracecam.ui.QInputDialog.getText', return_value=('diagnostics', True)):
@@ -479,6 +569,41 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse((output / 'isolation.gcode').exists())
             self.assertFalse(json.loads((output / 'report.json').read_text())['gcode_exported'])
             self.assertTrue((output / 'isolation.svg').exists())
+
+    def test_gcode_export_skips_footprint_and_all_preview_artifacts(self):
+        expected = prepare(self.source, self.config, 'isolation')['artifacts']['isolation.gcode']
+        with patch('tracecam.isolation._burn_footprint', side_effect=AssertionError('unexpected footprint')), \
+                patch('tracecam.ui.isolation_artifacts', side_effect=AssertionError('unexpected SVG artifacts')):
+            self.window.start_generation('isolation')
+            self.wait()
+            snapshot = self.window.result
+            self.assertFalse(snapshot['footprint_ready'])
+            with tempfile.TemporaryDirectory() as folder:
+                with patch('tracecam.ui.QFileDialog.getExistingDirectory', return_value=folder), \
+                        patch('tracecam.ui.QInputDialog.getText', return_value=('gcode-only', True)):
+                    self.window.export_result(False)
+                    self.wait()
+                output = Path(folder) / 'gcode-only'
+                self.assertEqual({p.name for p in output.iterdir()}, {'isolation.gcode'})
+                self.assertEqual((output / 'isolation.gcode').read_text(), expected)
+            self.assertFalse(snapshot['footprint_ready'])
+            self.assertTrue(self.window.footprint_button.isEnabled())
+            self.window.fields['isolation', 'feed'].setText('800')
+            self.assertEqual(snapshot['gcode_factory'](), {'isolation.gcode': expected})
+
+    def test_calibration_export_writes_only_gcode(self):
+        self.window.apply_config({'machine': DEFAULTS['machine'], 'calibration': DEFAULTS['calibration']})
+        self.window.start_generation('calibration')
+        self.wait()
+        expected = self.window.result['artifacts']['calibration.gcode']
+        with tempfile.TemporaryDirectory() as folder:
+            with patch('tracecam.ui.QFileDialog.getExistingDirectory', return_value=folder), \
+                    patch('tracecam.ui.QInputDialog.getText', return_value=('calibration-code', True)):
+                self.window.export_result(False)
+                self.wait()
+            output = Path(folder) / 'calibration-code'
+            self.assertEqual({p.name for p in output.iterdir()}, {'calibration.gcode'})
+            self.assertEqual((output / 'calibration.gcode').read_text(), expected)
 
 
 if __name__ == '__main__':

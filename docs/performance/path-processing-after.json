@@ -1,0 +1,21 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "runs": [
+    {
+      "path_construction_s": 3.8363806999996086,
+      "total_s": 14.69090789999973,
+      "validation_s": 0.04824480000024778,
+      "output_sha256": "e0f2b86defa6f9dfb22cdff08e977e1e5835df345680adcf3e0247d2c6d77d81",
+      "movements": 705577,
+      "loops": 3335
+    },
+    {
+      "path_construction_s": 3.813720299999659,
+      "total_s": 14.540587599999526,
+      "validation_s": 0.05813320000015665,
+      "output_sha256": "e0f2b86defa6f9dfb22cdff08e977e1e5835df345680adcf3e0247d2c6d77d81",
+      "movements": 705577,
+      "loops": 3335
+    }
+  ]
+}

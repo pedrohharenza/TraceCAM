@@ -1,0 +1,78 @@
+EVSE potencia parallelism investigation, 2026-11-27
+
+Python 3.12.10, Shapely 2.2.0, 8 logical CPUs.
+Example isolation settings: five contours, 0.01 mm spacing, 0.02 x 0.01 mm
+spot, board fitted to artwork plus 1 mm margin. Input hash and exact settings
+are in isolation-stage-investigation.json.
+
+Method: perf_counter and thread_time wrappers around geometry operations,
+offset tasks and generator consumption; existing progress callbacks delimit
+remaining stages. No cProfile. Two generation runs each, ordered 1/4/4/1
+workers. Import, output hashing and preview preparation are excluded.
+No concurrent test suite or second benchmark was run during measurement.
+
+Average wall time by stage (seconds; these columns are additive):
+Stage                                  1 worker   4 workers
+Initial laser clearance                  0.57        0.55
+Shared contour preparation               1.99        2.03
+Waiting for offset results               8.78        6.02
+Path construction and clearance checks   3.70        4.59
+Inaccessible-boundary checks              2.91        3.01
+Burn-footprint generation                 7.90        7.86
+Validation and return                    2.42        2.32
+Total                                   28.26       26.38
+
+Offset workers overlap path processing; individual worker durations must not
+be added to the stage table. The two parallel runs differed in where waiting
+was observed (iterator waits versus path processing). Combined path processing
+and offset wait is more stable and captures the net result.
+
+Only about 8.8 seconds of the serial total is offset calculation. About 19.5
+seconds is outside that work. Even perfect 4x acceleration of the offsets
+would give about 21.7 seconds overall, not a 4x total speedup.
+
+An isolated contour run, without path processing, still showed weak scaling:
+offset work took 8.48 seconds serial and 6.50 seconds with four workers.
+Parallel tasks used 8.89 seconds of thread CPU time over a 6.50-second task
+window: about 1.37 cores of effective execution, rather than four. This
+rules out competition with path construction as the sole explanation.
+
+API experiment (contour-simplify-api.json):
+Installed geometry.simplify() uses simplify_preserve_topology_scalar, whereas
+shapely.simplify(geometry, ...) uses simplify_preserve_topology (a ufunc).
+Changing only that call in the benchmark gave:
+
+Four offset calculations, excluding shared preparation:
+                                  1 worker     4 workers
+geometry.simplify()                   8.54 s       6.77 s
+shapely.simplify(geometry, ...)        8.59 s       3.07 s
+Four-worker figures average two runs each. All offset WKB hashes match.
+
+Full generation with the experimental top-level call took 21.81 and 21.64
+seconds (mean 21.72). That is 18% below the current four-worker mean and 23%
+below the serial mean. All six full-generation outputs matched exactly:
+paths, movements, burn footprint, inaccessible geometry and diagnostics.
+
+Conclusion: the current scalar simplification API is an experimentally
+demonstrated limit on parallel scaling. The timing pattern is consistent
+with GIL serialization, but the experiment does not directly establish the
+native routine's locking behavior. Shared work and remaining serial stages
+also limit the total improvement. Burn-footprint generation is the largest
+remaining individual stage once the alternative API is used.
+
+Suggested next change: use shapely.simplify in _offset_contour, retaining the
+same tolerance, topology setting and normalization. The production code was
+not changed during this investigation; the alternative was patched only
+inside the benchmark process. Follow with the regression suite before
+shipping that change. No full regression suite was needed for this profiling
+only investigation; benchmark equivalence and stage accounting were checked.
+
+Implementation follow-up: the top-level simplify API is now used in production
+offset workers. All 80 regression tests passed, including exact comparison to
+the former scalar API. A production EVSE run took 21.58 seconds and matched
+the original full-generation output hash above. The profiling tools now time
+the top-level call, and the API comparison retains an explicit scalar baseline.
+
+Reproduce from repository root:
+.\.venv\Scripts\python tools/profile_isolation_stages.py examples/gerber/EVSE_potencia.GTL --output output/isolation-stage-investigation.json
+.\.venv\Scripts\python tools/profile_contour_simplify_api.py examples/gerber/EVSE_potencia.GTL --output output/contour-simplify-api.json
