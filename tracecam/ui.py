@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import tempfile
 from time import perf_counter
 
 from PySide6.QtCore import QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, Signal, Slot
@@ -36,7 +37,7 @@ DEFAULTS = {
                     laser_spot_x=0.02, laser_spot_y=0.01),
     'isolation': dict(board_x=4, board_y=4, board_width=26, board_height=36,
                       origin_x=5, origin_y=5, feed=600, power=200,
-                      contour_count=2, contour_offset=0.005, passes=1),
+                      contour_count=2, contour_offset=0.005, passes=1, path_tolerance=0.0005),
     'calibration': dict(speeds=[300, 600, 900], powers=[100, 200, 300], origin_x=10,
                         origin_y=10, square_size=5, gap=3, hatch_spacing=0.1, passes=1),
 }
@@ -48,6 +49,7 @@ LABELS = {
     'board_height': 'Board height (mm)', 'origin_x': 'Artwork origin X (mm)',
     'origin_y': 'Artwork origin Y (mm)', 'feed': 'Feed (mm/min)', 'power': 'Power (S)',
     'contour_count': 'Contour count', 'contour_offset': 'Contour offset (mm)',
+    'path_tolerance': 'Path tolerance (mm; 0 disables)',
     'passes': 'Burn repetitions', 'speeds': 'Feeds (mm/min, comma separated)',
     'powers': 'Powers (S, comma separated)', 'square_size': 'Square size (mm)',
     'gap': 'Gap (mm)', 'hatch_spacing': 'Hatch spacing (mm)',
@@ -454,6 +456,7 @@ class IsolationSnapshot:
 
 def attach_isolation_snapshot(result, source, copper, plan, settings, cache, display_key, gpu):
     snapshot = IsolationSnapshot(source, copper, plan, settings, cache, display_key)
+    result['isolation_snapshot'] = snapshot
     result['artifact_factory'] = snapshot.artifacts
     result['gcode_factory'] = snapshot.gcode_artifacts
     result['footprint_ready'] = 'Burn footprint' in result['layers']
@@ -463,7 +466,22 @@ def attach_isolation_snapshot(result, source, copper, plan, settings, cache, dis
         result['footprint_factory'] = lambda on_progress=None: snapshot.display(base, gpu, on_progress)
 
 
-def prepare(source, config, operation, gpu=False, on_paths=None, cache=None, defer_exports=False,
+def prepare(source, config, operation, *args, **kwargs):
+    source_bytes = Path(source).read_bytes() if operation != 'calibration' else b''
+    result = _prepare(source, config, operation, *args, **kwargs)
+    metadata = dict(project_source=source_bytes, project_config=config, project_operation=operation)
+    result.update(metadata)
+    if result.get('footprint_factory'):
+        factory = result['footprint_factory']
+        def footprint(on_progress=None):
+            restored = factory(on_progress)
+            restored.update(metadata)
+            return restored
+        result['footprint_factory'] = footprint
+    return result
+
+
+def _prepare(source, config, operation, gpu=False, on_paths=None, cache=None, defer_exports=False,
             on_progress=None, defer_footprint=False):
     """Worker-only pipeline. Returned artifacts are a snapshot of this job."""
     if operation == 'preview':
@@ -629,6 +647,8 @@ class BoardView(QGraphicsView):
             except (ImportError, RuntimeError) as error:
                 self.backend_message = 'CPU preview (GPU unavailable)'
                 self.setToolTip(str(error))
+        self.viewport().setMouseTracking(True)
+        self.viewport().setCursor(Qt.CursorShape.CrossCursor)
 
     def gpu_failed(self, reason):
         if not self.gpu_enabled:
@@ -638,6 +658,8 @@ class BoardView(QGraphicsView):
         if old.isValid():
             old.cleanup()
         self.setViewport(QWidget())
+        self.viewport().setMouseTracking(True)
+        self.viewport().setCursor(Qt.CursorShape.CrossCursor)
         self.backend_message = 'CPU preview (GPU unavailable)'
         self.setToolTip(reason)
         self.backend_changed.emit(f'GPU unavailable: {reason}')
@@ -714,13 +736,28 @@ class BoardView(QGraphicsView):
         self.expand_pan_area()
         offset = self.mapToScene(cursor) - target
         self.translate(offset.x(), offset.y())
+        self.update_coordinates(cursor)
         event.accept()
+
+    def update_coordinates(self, cursor):
+        p = self.mapToScene(cursor)
+        self.position.emit(f'X {p.x():.4f}   Y {-p.y():.4f} mm')
 
     def mouseMoveEvent(self, event):
         self.expand_pan_area()
-        p = self.mapToScene(event.position().toPoint())
-        self.position.emit(f'X {p.x():.4f}   Y {-p.y():.4f} mm')
         super().mouseMoveEvent(event)
+        # Panning changes the scene transform; report the point after the drag.
+        self.update_coordinates(event.position().toPoint())
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+        self.update_coordinates(event.position().toPoint())
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+        self.update_coordinates(event.position().toPoint())
 
     def fit(self):
         rect = self.scene().itemsBoundingRect()
@@ -751,14 +788,17 @@ class BoardView(QGraphicsView):
                 continue
             pen = QPen(QColor(COLORS[name]))
             pen.setCosmetic(True)
-            pen.setWidthF(2 if name == 'Problems' else 1)
+            # Logical screen pixels, independent of zoom or machine geometry.
+            # A single-pixel antialiased stroke can fade between pixel centers.
+            line_width = 2 if name in ('Board', 'Exposure', 'Problems') else 1
+            pen.setWidthF(line_width)
             if name == 'Travel':
                 pen.setStyle(Qt.PenStyle.DashLine)
             filled = name in ('Copper', 'Burn footprint')
             if self.gpu_enabled and name in result.get('gpu_meshes', {}):
                 from .gpu import GPUItem
                 item = GPUItem(self.viewport(), result['gpu_meshes'][name], COLORS[name],
-                               2 if name == 'Problems' else 1, name == 'Travel')
+                               line_width, name == 'Travel')
                 self.scene().addItem(item)
             elif name == 'Burn footprint' and result.get('footprint_tiles'):
                 item = FootprintLayer(result['layers'][name], result['footprint_tiles'])
@@ -795,6 +835,7 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.paths_revision = None
         self.isolation_cache = IsolationCache()
+        self.project_directory = None
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
         self.fields = {}
@@ -855,7 +896,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
         toolbar = QHBoxLayout()
-        for text, action in [('Open Gerber…', self.open_gerber), ('Load settings…', self.load_settings),
+        for text, action in [('Open Project…', self.open_project), ('Save Project…', self.save_project),
+                             ('Open Gerber…', self.open_gerber), ('Load settings…', self.load_settings),
                              ('Save settings…', self.save_settings)]:
             button = QPushButton(text)
             button.clicked.connect(action)
@@ -867,10 +909,9 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(QLabel('Operation'))
         toolbar.addWidget(self.mode)
         layout.addLayout(toolbar)
-        self.source = QLineEdit()
-        self.source.setPlaceholderText('Open a Gerber artwork file, or paste its path here')
+        self.source = QLineEdit(root)
+        self.source.hide()
         self.source.textChanged.connect(self.invalidate)
-        layout.addWidget(self.source)
         split = QSplitter()
         layout.addWidget(split, 1)
         left = QWidget()
@@ -940,14 +981,14 @@ class MainWindow(QMainWindow):
             layer_control = QWidget()
             layer_layout = QHBoxLayout(layer_control)
             layer_layout.setContentsMargins(0, 0, 0, 0)
-            layer_layout.setSpacing(5)
-            layer_layout.addWidget(check)
+            layer_layout.setSpacing(3)
             swatch = QLabel()
             swatch.setFixedSize(8, 8)
             swatch.setStyleSheet(f'background: {color}; border-radius: 2px;')
             swatch.setToolTip(f'{name} preview color')
             layer_layout.addWidget(swatch)
-            view_toolbar.addWidget(layer_control)
+            layer_layout.addWidget(check)
+            view_toolbar.addWidget(layer_control, 0, Qt.AlignmentFlag.AlignLeft)
         fit = QPushButton('Fit')
         fit.clicked.connect(lambda: self.view.fit())
         view_toolbar.addWidget(fit)
@@ -1102,6 +1143,78 @@ class MainWindow(QMainWindow):
         except (ValueError, OSError) as error:
             self.show_error(str(error))
 
+    def save_project(self):
+        if self.busy:
+            return
+        try:
+            from .project import save_project
+            config = self.config()
+            result = self.result
+            source_name = self.source.text().strip()
+            source_bytes = (result['project_source'] if result and 'project_source' in result else
+                            Path(source_name).read_bytes() if source_name and self.mode.currentText() == 'Isolation'
+                            else b'')
+            transform = self.view.transform()
+            center = self.view.mapToScene(self.view.viewport().rect().center())
+            view = dict(transform=[transform.m11(), transform.m12(), transform.m21(), transform.m22(),
+                                   transform.dx(), transform.dy()], center=[center.x(), center.y()],
+                        visible={name: check.isChecked() for name, check in self.checks.items()})
+            name, _ = QFileDialog.getSaveFileName(self, 'Save Project',
+                                                 (Path(source_name).stem or 'project')+'.tracecam',
+                                                 'TraceCAM project (*.tracecam)')
+            if name:
+                self.submit(lambda: save_project(name, config, source_name, source_bytes, result, view),
+                            'Saving project…')
+        except (ValueError, OSError) as error:
+            self.show_error(str(error))
+
+    def open_project(self):
+        if self.busy:
+            return
+        from .project import load_project
+        name, _ = QFileDialog.getOpenFileName(self, 'Open Project', '', 'TraceCAM project (*.tracecam)')
+        if name:
+            gpu = self.view.gpu_enabled
+            self.submit(lambda: load_project(name, gpu=gpu), 'Opening saved project…')
+
+    def restore_project(self, project):
+        # All parsing and validation finished successfully before changing the UI.
+        directory = tempfile.TemporaryDirectory(prefix='tracecam-project-')
+        source = Path(directory.name) / (Path(project['source_name']).name or 'artwork.gbr')
+        try:
+            source.write_bytes(project['source_bytes'])
+        except Exception:
+            directory.cleanup()
+            raise
+        self.apply_config(project['config'])
+        self.source.setText(str(source) if project['source_bytes'] else '')
+        previous_directory = self.project_directory
+        self.project_directory = directory
+        if previous_directory is not None:
+            previous_directory.cleanup()
+        self.isolation_cache = IsolationCache()
+        result = project['result']
+        if result and (snapshot := result.get('isolation_snapshot')):
+            settings = snapshot.settings
+            self.isolation_cache.key = (sha256(project['source_bytes']).digest(),
+                asdict(snapshot.plan.job.machine),
+                {k: v for k, v in asdict(settings).items() if k not in ('feed', 'power', 'passes')})
+            self.isolation_cache.value = snapshot.copper, snapshot.plan
+            snapshot.cache = self.isolation_cache
+        for name, visible in project['view']['visible'].items():
+            if name in self.checks:
+                self.checks[name].setChecked(visible)
+        self.paths_revision = None
+        empty = dict(layers={}, artifacts={}, issues=[], regions=[], ready=False,
+                     summary='Project settings restored. Generate a job to calculate paths.')
+        self.completed(self.revision, result if result is not None else empty, '')
+        if result is None:
+            self.result = None
+        self.view.setTransform(QTransform(*project['view']['transform']))
+        self.view.expand_pan_area()
+        self.view.centerOn(QPointF(*project['view']['center']))
+        self.statusBar().showMessage('Project opened; saved paths restored.' if result else 'Project opened.')
+
     def start_generation(self, operation):
         if self.busy:
             return
@@ -1204,7 +1317,15 @@ class MainWindow(QMainWindow):
             self.diagnostics_button.setEnabled(bool(self.result and
                                                     (self.result['artifacts'] or self.result.get('artifact_factory'))))
             return
-        if isinstance(result, str):
+        if isinstance(result, dict) and 'project_loaded' in result:
+            try:
+                self.restore_project(result)
+            except (ValueError, OSError) as load_error:
+                self.show_error(str(load_error))
+            return
+        if isinstance(result, dict) and 'project_saved' in result:
+            self.statusBar().showMessage(f"Project saved to {result['project_saved']}")
+        elif isinstance(result, str):
             self.statusBar().showMessage(f'Exported to {result}')
         else:
             self.result = result
@@ -1288,6 +1409,9 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage('Finishing current operation before closing…')
             event.ignore()
         else:
+            if self.project_directory is not None:
+                self.project_directory.cleanup()
+                self.project_directory = None
             event.accept()
 
 

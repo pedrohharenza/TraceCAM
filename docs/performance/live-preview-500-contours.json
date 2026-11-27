@@ -1,0 +1,1183 @@
+{
+  "restored_layers": true,
+  "final_working_set_bytes": 6717915136,
+  "controls": [
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "Open Gerber\u2026",
+      "type": "ControlType.Button",
+      "state": null
+    },
+    {
+      "name": "Load settings\u2026",
+      "type": "ControlType.Button",
+      "state": null
+    },
+    {
+      "name": "Save settings\u2026",
+      "type": "ControlType.Button",
+      "state": null
+    },
+    {
+      "name": "Operation",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.ComboBox",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Custom",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Board",
+      "type": "ControlType.CheckBox",
+      "state": 1
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Artwork",
+      "type": "ControlType.CheckBox",
+      "state": 1
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Outlines",
+      "type": "ControlType.CheckBox",
+      "state": 1
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Burn footprint (not calculated)",
+      "type": "ControlType.CheckBox",
+      "state": 1
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Exposure",
+      "type": "ControlType.CheckBox",
+      "state": 1
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Travel",
+      "type": "ControlType.CheckBox",
+      "state": 0
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Problems",
+      "type": "ControlType.CheckBox",
+      "state": 1
+    },
+    {
+      "name": "Fit",
+      "type": "ControlType.Button",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "X 436.5964   Y 212.3265 mm",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "500 contour levels \u2022 32829 loops \u2022 6,108,041 movements \u2022 Paths calculated in 388.8 s \u2022 Path preview ready in 453.1 s \u2022 Burn footprint not calculated \u2022 G-code blocked",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Diagnostics \u2014 select a location to zoom",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.List",
+      "state": null
+    },
+    {
+      "name": "Import note: Deprecated G71 unit mode statement found. This deprecated since 2012.",
+      "type": "ControlType.ListItem",
+      "state": null
+    },
+    {
+      "name": "An isolation burn footprint exceeds board bounds; increase the board margin or reduce contour count/offset.",
+      "type": "ControlType.ListItem",
+      "state": null
+    },
+    {
+      "name": "laser burn footprint exceeds work area; increase margins or reduce pattern",
+      "type": "ControlType.ListItem",
+      "state": null
+    },
+    {
+      "name": "Warning: Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.",
+      "type": "ControlType.ListItem",
+      "state": null
+    },
+    {
+      "name": "Warning: 14 isolation contour(s) collapsed at export precision (0.0001 mm) and were skipped. Review the marked locations.",
+      "type": "ControlType.ListItem",
+      "state": null
+    },
+    {
+      "name": "Location 1: X 56.2342, Y 142.6000 mm",
+      "type": "ControlType.ListItem",
+      "state": null
+    },
+    {
+      "name": "Location 2: X 56.2342, Y 142.0000 mm",
+      "type": "ControlType.ListItem",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Pane",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Group",
+      "state": null
+    },
+    {
+      "name": "Board X (mm)",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Board X (mm)",
+      "type": "ControlType.Edit",
+      "state": "4"
+    },
+    {
+      "name": "Board Y (mm)",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Board Y (mm)",
+      "type": "ControlType.Edit",
+      "state": "4"
+    },
+    {
+      "name": "Board width (mm)",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Board width (mm)",
+      "type": "ControlType.Edit",
+      "state": "200"
+    },
+    {
+      "name": "Board height (mm)",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Board height (mm)",
+      "type": "ControlType.Edit",
+      "state": "200"
+    },
+    {
+      "name": "Artwork origin X (mm)",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Artwork origin X (mm)",
+      "type": "ControlType.Edit",
+      "state": "5"
+    },
+    {
+      "name": "Artwork origin Y (mm)",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Artwork origin Y (mm)",
+      "type": "ControlType.Edit",
+      "state": "5"
+    },
+    {
+      "name": "Feed (mm/min)",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Feed (mm/min)",
+      "type": "ControlType.Edit",
+      "state": "600"
+    },
+    {
+      "name": "Power (S)",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Power (S)",
+      "type": "ControlType.Edit",
+      "state": "200"
+    },
+    {
+      "name": "Contour count",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Contour count",
+      "type": "ControlType.Edit",
+      "state": "500"
+    },
+    {
+      "name": "Contour offset (mm)",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Contour offset (mm)",
+      "type": "ControlType.Edit",
+      "state": "0.01"
+    },
+    {
+      "name": "Burn repetitions",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Burn repetitions",
+      "type": "ControlType.Edit",
+      "state": "1"
+    },
+    {
+      "name": "Path tolerance (mm; 0 disables)",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Path tolerance (mm; 0 disables)",
+      "type": "ControlType.Edit",
+      "state": "0.0005"
+    },
+    {
+      "name": "Isolation",
+      "type": "ControlType.Tab",
+      "state": null
+    },
+    {
+      "name": "Machine",
+      "type": "ControlType.TabItem",
+      "state": null
+    },
+    {
+      "name": "Isolation",
+      "type": "ControlType.TabItem",
+      "state": null
+    },
+    {
+      "name": "Calibration",
+      "type": "ControlType.TabItem",
+      "state": null
+    },
+    {
+      "name": "Example values are not calibrated settings.\nOrigin places the lower-left artwork extent.\nContour offset is in mm; repetitions burn in place.",
+      "type": "ControlType.Text",
+      "state": null
+    },
+    {
+      "name": "Preview copper",
+      "type": "ControlType.Button",
+      "state": null
+    },
+    {
+      "name": "Generate isolation",
+      "type": "ControlType.Button",
+      "state": null
+    },
+    {
+      "name": "Calculate burn footprint",
+      "type": "ControlType.Button",
+      "state": null
+    },
+    {
+      "name": "Export G-code\u2026",
+      "type": "ControlType.Button",
+      "state": null
+    },
+    {
+      "name": "Save diagnostic preview\u2026",
+      "type": "ControlType.Button",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Thumb",
+      "state": null
+    },
+    {
+      "name": "G-code blocked; diagnostic preview can be saved.",
+      "type": "ControlType.StatusBar",
+      "state": null
+    },
+    {
+      "name": "",
+      "type": "ControlType.Thumb",
+      "state": null
+    }
+  ],
+  "final_view": "Fit",
+  "method": "External synchronous Win32 event + forced repaint + DwmFlush latency. Includes compositor synchronization; not an in-process GPU frame timer.",
+  "cases": [
+    {
+      "median_ms": 46.0037,
+      "name": "zoom-0/original/hover",
+      "samples_ms": [
+        45.499500000000005,
+        46.5079,
+        50.0108,
+        66.5733,
+        33.7438,
+        32.8133,
+        50.0628,
+        33.1525,
+        34.5297,
+        49.260200000000005,
+        15.7201,
+        50.7366
+      ],
+      "max_ms": 66.5733,
+      "cpu_seconds": 0.078125
+    },
+    {
+      "median_ms": 116.40540000000001,
+      "name": "zoom-0/original/drag_update",
+      "samples_ms": [
+        29.3961,
+        116.4167,
+        16.5758,
+        183.57670000000002,
+        16.6336,
+        183.5662,
+        16.438200000000002,
+        166.786,
+        116.39410000000001,
+        116.91430000000001,
+        116.63080000000001,
+        99.9115
+      ],
+      "max_ms": 183.57670000000002,
+      "cpu_seconds": 0.0625
+    },
+    {
+      "median_ms": 41.66095,
+      "name": "zoom-0/grid/hover",
+      "samples_ms": [
+        30.643,
+        16.3597,
+        50.6516,
+        50.0615,
+        33.5,
+        49.457300000000004,
+        50.0546,
+        49.999100000000006,
+        50.5305,
+        32.651,
+        33.8646,
+        33.3235
+      ],
+      "max_ms": 50.6516,
+      "cpu_seconds": 0.09375
+    },
+    {
+      "median_ms": 49.72415,
+      "name": "zoom-0/grid/drag_update",
+      "samples_ms": [
+        47.094500000000004,
+        33.6886,
+        32.941,
+        49.9285,
+        50.0405,
+        49.7734,
+        50.2273,
+        33.524300000000004,
+        49.6749,
+        50.729600000000005,
+        49.091,
+        50.062000000000005
+      ],
+      "max_ms": 50.729600000000005,
+      "cpu_seconds": 0.078125
+    },
+    {
+      "median_ms": 33.549400000000006,
+      "name": "zoom-0/artwork/hover",
+      "samples_ms": [
+        30.093600000000002,
+        33.7802,
+        33.0518,
+        33.136,
+        49.888400000000004,
+        50.336000000000006,
+        32.995200000000004,
+        33.4155,
+        33.588100000000004,
+        49.788700000000006,
+        33.5107,
+        50.024
+      ],
+      "max_ms": 50.336000000000006,
+      "cpu_seconds": 0.046875
+    },
+    {
+      "median_ms": 41.913650000000004,
+      "name": "zoom-0/artwork/drag_update",
+      "samples_ms": [
+        33.2172,
+        49.926,
+        49.9821,
+        33.9164,
+        32.9333,
+        49.910900000000005,
+        16.6162,
+        49.9269,
+        50.1477,
+        50.161100000000005,
+        33.1495,
+        33.3731
+      ],
+      "max_ms": 50.161100000000005,
+      "cpu_seconds": 0.046875
+    },
+    {
+      "median_ms": 48.46875,
+      "name": "zoom-0/exposure/hover",
+      "samples_ms": [
+        47.4681,
+        33.3774,
+        49.8209,
+        50.2522,
+        33.0618,
+        50.5461,
+        33.1958,
+        33.0681,
+        50.354200000000006,
+        49.4694,
+        50.453500000000005,
+        33.1473
+      ],
+      "max_ms": 50.5461,
+      "cpu_seconds": 0.0625
+    },
+    {
+      "median_ms": 116.5138,
+      "name": "zoom-0/exposure/drag_update",
+      "samples_ms": [
+        31.757900000000003,
+        116.5343,
+        16.2519,
+        167.3025,
+        116.6426,
+        33.3706,
+        150.15970000000002,
+        116.4933,
+        33.193000000000005,
+        166.9855,
+        32.882600000000004,
+        150.63420000000002
+      ],
+      "max_ms": 167.3025,
+      "cpu_seconds": 0.0625
+    },
+    {
+      "name": "zoom_transition_1",
+      "elapsed_ms": 83.9105
+    },
+    {
+      "name": "zoom_transition_2",
+      "elapsed_ms": 82.86330000000001
+    },
+    {
+      "name": "zoom_transition_3",
+      "elapsed_ms": 50.209900000000005
+    },
+    {
+      "name": "zoom_transition_4",
+      "elapsed_ms": 49.7907
+    },
+    {
+      "name": "zoom_transition_5",
+      "elapsed_ms": 50.4131
+    },
+    {
+      "name": "zoom_transition_6",
+      "elapsed_ms": 32.7532
+    },
+    {
+      "median_ms": 33.5509,
+      "name": "zoom-6/original/hover",
+      "samples_ms": [
+        21.6171,
+        33.598800000000004,
+        49.822700000000005,
+        49.668600000000005,
+        50.348600000000005,
+        33.503,
+        33.1694,
+        33.3923,
+        33.7303,
+        32.774,
+        49.9363,
+        16.1067
+      ],
+      "max_ms": 50.348600000000005,
+      "cpu_seconds": 0.046875
+    },
+    {
+      "median_ms": 66.29830000000001,
+      "name": "zoom-6/original/drag_update",
+      "samples_ms": [
+        48.1528,
+        83.2487,
+        66.509,
+        33.3132,
+        33.7977,
+        83.1395,
+        33.049,
+        83.3865,
+        67.0213,
+        66.8976,
+        66.08760000000001,
+        33.2049
+      ],
+      "max_ms": 83.3865,
+      "cpu_seconds": 0.0625
+    },
+    {
+      "median_ms": 34.23445,
+      "name": "zoom-6/grid/hover",
+      "samples_ms": [
+        47.154,
+        34.745000000000005,
+        32.1543,
+        33.5371,
+        49.842400000000005,
+        33.7239,
+        49.5763,
+        33.2719,
+        49.850300000000004,
+        16.1185,
+        67.3161,
+        16.0482
+      ],
+      "max_ms": 67.3161,
+      "cpu_seconds": 0.078125
+    },
+    {
+      "median_ms": 49.48545,
+      "name": "zoom-6/grid/drag_update",
+      "samples_ms": [
+        30.096600000000002,
+        33.4585,
+        33.024300000000004,
+        50.3051,
+        49.4959,
+        50.218500000000006,
+        50.4675,
+        49.889,
+        49.475,
+        33.7545,
+        33.0921,
+        49.705200000000005
+      ],
+      "max_ms": 50.4675,
+      "cpu_seconds": 0.03125
+    },
+    {
+      "median_ms": 49.7269,
+      "name": "zoom-6/artwork/hover",
+      "samples_ms": [
+        15.3093,
+        50.5809,
+        33.1141,
+        50.5054,
+        49.670300000000005,
+        49.989000000000004,
+        17.0606,
+        49.8765,
+        49.783500000000004,
+        50.909,
+        49.183800000000005,
+        33.2337
+      ],
+      "max_ms": 50.909,
+      "cpu_seconds": 0.046875
+    },
+    {
+      "median_ms": 33.4951,
+      "name": "zoom-6/artwork/drag_update",
+      "samples_ms": [
+        31.3321,
+        49.918,
+        50.4394,
+        49.5822,
+        33.3243,
+        34.1286,
+        32.785000000000004,
+        33.0839,
+        33.6659,
+        33.1039,
+        50.263000000000005,
+        32.988
+      ],
+      "max_ms": 50.4394,
+      "cpu_seconds": 0.0625
+    },
+    {
+      "median_ms": 33.81295,
+      "name": "zoom-6/exposure/hover",
+      "samples_ms": [
+        47.4384,
+        33.058,
+        33.8467,
+        49.4155,
+        33.673500000000004,
+        49.890100000000004,
+        49.815000000000005,
+        49.9106,
+        33.6985,
+        32.7592,
+        33.5968,
+        33.7792
+      ],
+      "max_ms": 49.9106,
+      "cpu_seconds": 0.109375
+    },
+    {
+      "median_ms": 41.7577,
+      "name": "zoom-6/exposure/drag_update",
+      "samples_ms": [
+        30.4161,
+        50.087700000000005,
+        66.6914,
+        33.351,
+        49.8795,
+        66.7613,
+        16.7418,
+        66.8827,
+        32.944700000000005,
+        33.6359,
+        66.3497,
+        16.236900000000002
+      ],
+      "max_ms": 66.8827,
+      "cpu_seconds": 0.015625
+    },
+    {
+      "name": "zoom_transition_7",
+      "elapsed_ms": 33.8885
+    },
+    {
+      "name": "zoom_transition_8",
+      "elapsed_ms": 33.0449
+    },
+    {
+      "name": "zoom_transition_9",
+      "elapsed_ms": 49.7564
+    },
+    {
+      "name": "zoom_transition_10",
+      "elapsed_ms": 49.9772
+    },
+    {
+      "name": "zoom_transition_11",
+      "elapsed_ms": 33.1291
+    },
+    {
+      "name": "zoom_transition_12",
+      "elapsed_ms": 66.66250000000001
+    },
+    {
+      "name": "zoom_transition_13",
+      "elapsed_ms": 33.4341
+    },
+    {
+      "name": "zoom_transition_14",
+      "elapsed_ms": 50.208200000000005
+    },
+    {
+      "median_ms": 33.900999999999996,
+      "name": "zoom-14/original/hover",
+      "samples_ms": [
+        32.475100000000005,
+        50.0867,
+        50.205600000000004,
+        33.1253,
+        33.083200000000005,
+        33.7996,
+        49.7667,
+        16.134900000000002,
+        50.567,
+        33.1754,
+        34.0024,
+        49.3521
+      ],
+      "max_ms": 50.567,
+      "cpu_seconds": 0.0625
+    },
+    {
+      "median_ms": 50.064949999999996,
+      "name": "zoom-14/original/drag_update",
+      "samples_ms": [
+        30.2104,
+        66.559,
+        83.19510000000001,
+        16.323900000000002,
+        83.7826,
+        33.5709,
+        66.5959,
+        33.0739,
+        33.472,
+        66.6123,
+        32.8262,
+        83.6867
+      ],
+      "max_ms": 83.7826,
+      "cpu_seconds": 0.015625
+    },
+    {
+      "median_ms": 33.5418,
+      "name": "zoom-14/grid/hover",
+      "samples_ms": [
+        28.204800000000002,
+        49.6011,
+        50.0516,
+        33.330400000000004,
+        33.3433,
+        33.5307,
+        33.2265,
+        50.4587,
+        32.7028,
+        49.9256,
+        33.6661,
+        33.5529
+      ],
+      "max_ms": 50.4587,
+      "cpu_seconds": 0.0625
+    },
+    {
+      "median_ms": 49.855050000000006,
+      "name": "zoom-14/grid/drag_update",
+      "samples_ms": [
+        33.1348,
+        50.1141,
+        49.813900000000004,
+        50.6225,
+        49.2334,
+        33.432700000000004,
+        50.3218,
+        32.8812,
+        50.5788,
+        49.8962,
+        49.404,
+        50.1278
+      ],
+      "max_ms": 50.6225,
+      "cpu_seconds": 0.015625
+    },
+    {
+      "median_ms": 39.309650000000005,
+      "name": "zoom-14/artwork/hover",
+      "samples_ms": [
+        44.8388,
+        16.246100000000002,
+        50.523900000000005,
+        33.2889,
+        50.231,
+        49.970600000000005,
+        33.7805,
+        32.7901,
+        33.3161,
+        50.291000000000004,
+        33.2175,
+        50.152
+      ],
+      "max_ms": 50.523900000000005,
+      "cpu_seconds": 0.046875
+    },
+    {
+      "median_ms": 49.6555,
+      "name": "zoom-14/artwork/drag_update",
+      "samples_ms": [
+        30.4585,
+        50.073100000000004,
+        50.0993,
+        33.2492,
+        49.8615,
+        50.2226,
+        49.8462,
+        17.159100000000002,
+        33.280100000000004,
+        33.2143,
+        49.464800000000004,
+        50.158500000000004
+      ],
+      "max_ms": 50.2226,
+      "cpu_seconds": 0.046875
+    },
+    {
+      "median_ms": 49.805400000000006,
+      "name": "zoom-14/exposure/hover",
+      "samples_ms": [
+        32.729,
+        33.1317,
+        50.5857,
+        32.5803,
+        50.0116,
+        50.0157,
+        50.4654,
+        33.214400000000005,
+        50.125600000000006,
+        49.7532,
+        49.857600000000005,
+        33.1151
+      ],
+      "max_ms": 50.5857,
+      "cpu_seconds": 0.078125
+    },
+    {
+      "median_ms": 41.911,
+      "name": "zoom-14/exposure/drag_update",
+      "samples_ms": [
+        31.2813,
+        66.6573,
+        50.294200000000004,
+        33.0606,
+        83.3683,
+        33.1454,
+        83.3631,
+        16.1535,
+        83.905,
+        33.5278,
+        66.4697,
+        33.2523
+      ],
+      "max_ms": 83.905,
+      "cpu_seconds": 0.0625
+    },
+    {
+      "name": "zoom_transition_15",
+      "elapsed_ms": 50.6531
+    },
+    {
+      "name": "zoom_transition_16",
+      "elapsed_ms": 49.5309
+    },
+    {
+      "name": "zoom_transition_17",
+      "elapsed_ms": 49.9394
+    },
+    {
+      "name": "zoom_transition_18",
+      "elapsed_ms": 49.748400000000004
+    },
+    {
+      "name": "zoom_transition_19",
+      "elapsed_ms": 67.1486
+    },
+    {
+      "name": "zoom_transition_20",
+      "elapsed_ms": 67.11710000000001
+    },
+    {
+      "name": "zoom_transition_21",
+      "elapsed_ms": 66.9002
+    },
+    {
+      "name": "zoom_transition_22",
+      "elapsed_ms": 66.0056
+    },
+    {
+      "median_ms": 49.7567,
+      "name": "zoom-22/original/hover",
+      "samples_ms": [
+        30.8141,
+        49.9054,
+        50.0217,
+        33.3202,
+        33.4632,
+        33.0259,
+        50.3693,
+        33.0351,
+        50.3279,
+        49.637100000000004,
+        50.195,
+        49.8763
+      ],
+      "max_ms": 50.3693,
+      "cpu_seconds": 0.0625
+    },
+    {
+      "median_ms": 91.5117,
+      "name": "zoom-22/original/drag_update",
+      "samples_ms": [
+        19.442500000000003,
+        17.2788,
+        133.31740000000002,
+        83.31450000000001,
+        32.9833,
+        133.731,
+        33.274100000000004,
+        116.56230000000001,
+        99.7089,
+        99.75290000000001,
+        100.6359,
+        17.023400000000002
+      ],
+      "max_ms": 133.731,
+      "cpu_seconds": 0.09375
+    },
+    {
+      "median_ms": 49.793850000000006,
+      "name": "zoom-22/grid/hover",
+      "samples_ms": [
+        26.680300000000003,
+        49.785000000000004,
+        33.847300000000004,
+        49.8027,
+        50.215500000000006,
+        32.953700000000005,
+        49.9911,
+        50.3221,
+        33.365,
+        49.836800000000004,
+        49.758300000000006,
+        50.5507
+      ],
+      "max_ms": 50.5507,
+      "cpu_seconds": 0.0625
+    },
+    {
+      "median_ms": 33.3926,
+      "name": "zoom-22/grid/drag_update",
+      "samples_ms": [
+        29.834600000000002,
+        50.145900000000005,
+        33.0668,
+        50.1655,
+        33.3645,
+        49.9707,
+        33.420700000000004,
+        33.0897,
+        33.562400000000004,
+        33.123400000000004,
+        49.952000000000005,
+        16.2645
+      ],
+      "max_ms": 50.1655,
+      "cpu_seconds": 0.03125
+    },
+    {
+      "median_ms": 33.51305,
+      "name": "zoom-22/artwork/hover",
+      "samples_ms": [
+        31.983500000000003,
+        16.671400000000002,
+        33.4095,
+        50.0172,
+        32.9286,
+        50.0721,
+        50.083600000000004,
+        33.4144,
+        49.7331,
+        33.6117,
+        49.943000000000005,
+        33.1174
+      ],
+      "max_ms": 50.083600000000004,
+      "cpu_seconds": 0.09375
+    },
+    {
+      "median_ms": 33.51845,
+      "name": "zoom-22/artwork/drag_update",
+      "samples_ms": [
+        29.1127,
+        50.7408,
+        48.9812,
+        50.9346,
+        33.005500000000005,
+        50.1567,
+        32.9992,
+        49.946000000000005,
+        33.3528,
+        33.1027,
+        33.417300000000004,
+        33.6196
+      ],
+      "max_ms": 50.9346,
+      "cpu_seconds": 0.03125
+    },
+    {
+      "median_ms": 49.75755,
+      "name": "zoom-22/exposure/hover",
+      "samples_ms": [
+        15.5617,
+        50.8239,
+        49.7124,
+        50.0167,
+        49.9407,
+        50.6777,
+        32.8192,
+        49.7612,
+        33.3599,
+        49.7539,
+        50.4649,
+        49.7316
+      ],
+      "max_ms": 50.8239,
+      "cpu_seconds": 0.0625
+    },
+    {
+      "median_ms": 99.86815000000001,
+      "name": "zoom-22/exposure/drag_update",
+      "samples_ms": [
+        31.177500000000002,
+        99.7801,
+        100.2253,
+        99.9073,
+        17.0135,
+        133.0855,
+        99.9551,
+        33.154,
+        117.1661,
+        32.8187,
+        116.7813,
+        99.82900000000001
+      ],
+      "max_ms": 133.0855,
+      "cpu_seconds": 0.046875
+    }
+  ],
+  "initial_working_set_bytes": 6177845248,
+  "process_id": 6500,
+  "viewport": [
+    1505,
+    406,
+    1700,
+    1216
+  ],
+  "notes": [
+    "Native mouse input used for hover and drag; view reset for each case.",
+    "Twelve samples per case; event latency includes 5 ms input settling, forced redraw and compositor synchronization, so these are not GPU frame times.",
+    "Zoom factors relative to Fit: 1, 3.8147, 22.7374, 135.5253.",
+    "The intermediate synthetic continuous-drag trial drifted off-board and was discarded.",
+    "Original job/settings retained; original layer visibility restored; final view Fit."
+  ]
+}

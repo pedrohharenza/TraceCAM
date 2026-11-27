@@ -63,7 +63,7 @@ class GPUMeshTests(unittest.TestCase):
         self.assertLessEqual(mesh.levels[index-1][0]*3, .5)
         self.assertIs(select_line_detail(mesh, 1000)[0], mesh)
         for tolerance, level in mesh.levels:
-            segments = np.frombuffer(level.vertices, dtype=np.float32).reshape(-1, 6)[::6, :4]
+            segments = np.frombuffer(level.vertices, dtype=np.float32).reshape(-1, 4)
             for segment in segments:
                 self.assertLess(abs(segment[0]-segment[2]), 30)
             lines = unary_union([LineString(row.reshape(2, 2)) for row in segments])
@@ -119,10 +119,63 @@ class GPUMeshTests(unittest.TestCase):
         path.moveTo(20, 30)
         path.lineTo(40, 50)
         mesh = line_mesh(path)
-        vertices = np.frombuffer(mesh.vertices, dtype=np.float32).reshape(-1, 6)
-        self.assertEqual(mesh.count, 12)
-        self.assertTrue(np.all(vertices[:6, :4] == [1, 2, 3, 4]))
-        self.assertTrue(np.all(vertices[6:, :4] == [20, 30, 40, 50]))
+        vertices = np.frombuffer(mesh.vertices, dtype=np.float32).reshape(-1, 4)
+        self.assertEqual(mesh.count, 2)
+        np.testing.assert_array_equal(vertices, [[1, 2, 3, 4], [20, 30, 40, 50]])
+        self.assertEqual(len(mesh.vertices), 2*16)
+
+    def test_tiled_lines_preserve_segments_and_cull_conservatively(self):
+        from collections import Counter
+        from PySide6.QtCore import QRectF
+        from tracecam.gpu import _segment_mesh, visible_tiles, mesh_bytes
+        x = np.arange(40000, dtype=np.float32)
+        segments = np.column_stack((x, x%13, x+.25, x%13+.5))
+        segments[0] = [-10, 0, 50000, 0]  # crosses every region
+        mesh = _segment_mesh(segments)
+        self.assertTrue(mesh.tiles)
+        self.assertFalse(mesh.vertices)  # no duplicate monolithic storage
+        self.assertEqual(mesh_bytes(mesh), len(segments)*16)
+        actual = np.concatenate([np.frombuffer(t.vertices, dtype=np.float32).reshape(-1, 4)
+                                 for t in mesh.tiles])
+        self.assertEqual(Counter(map(tuple, actual)), Counter(map(tuple, segments)))
+        visible = visible_tiles(mesh, QRectF(19000, -.1, 1, 1))
+        self.assertLess(sum(t.count for _, t in visible), mesh.count)
+        self.assertTrue(any(np.any(np.all(np.frombuffer(t.vertices, dtype=np.float32).reshape(-1, 4)
+                                         == segments[0], axis=1)) for _, t in visible))
+        edge = _segment_mesh([[1, 0, 1, 10]])
+        self.assertFalse(visible_tiles(edge, QRectF(1.1, 0, 1, 1)))
+        self.assertTrue(visible_tiles(edge, QRectF(1.1, 0, 1, 1), margin=.2))
+
+    def test_raster_cells_are_stable_across_pan_and_cover_negative_coordinates(self):
+        from PySide6.QtCore import QRectF
+        from tracecam.gpu import overview_cells
+        first = overview_cells(QRectF(-10, -20, 300, 400), 2)
+        second = overview_cells(QRectF(0, 0, 300, 400), 2)
+        a = {(x, y): rect for x, y, rect in first}
+        b = {(x, y): rect for x, y, rect in second}
+        self.assertIn((-1, -1), a)
+        self.assertTrue(a.keys() & b.keys())
+        for key in a.keys() & b.keys():
+            self.assertEqual(a[key], b[key])
+        self.assertEqual(overview_cells(QRectF(), 2), [])
+        # Exact edges should not request an unnecessary extra tile.
+        self.assertEqual(len(overview_cells(QRectF(0, 0, 256, 256), 1)), 1)
+
+    def test_resource_cache_evicts_lru_and_releases_resources(self):
+        from tracecam.gpu import ResourceCache
+        disposed = []
+        cache = ResourceCache(10, disposed.append)
+        cache.put('a', 'first', 4)
+        cache.put('b', 'second', 4)
+        self.assertEqual(cache.get('a'), 'first')
+        cache.put('c', 'third', 4)
+        self.assertEqual(disposed, ['second'])
+        self.assertIsNone(cache.get('b'))
+        self.assertEqual(cache.bytes, 8)
+        self.assertFalse(cache.put('big', 'oversized', 11))
+        cache.clear()
+        self.assertEqual(set(disposed), {'first', 'second', 'third'})
+        self.assertEqual(cache.bytes, 0)
 
     def test_gpu_preparation_keeps_exports_and_diagnostics_identical(self):
         config = json.loads((ROOT / 'examples/isolation.json').read_text())

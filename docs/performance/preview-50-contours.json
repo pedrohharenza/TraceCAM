@@ -1,0 +1,791 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "config": {
+    "machine": {
+      "controller": "grbl-1.1",
+      "width": 220,
+      "height": 220,
+      "max_power": 1000,
+      "laser_mode": "M4",
+      "max_travel_x": 220,
+      "max_travel_y": 220,
+      "laser_spot_x": 0.02,
+      "laser_spot_y": 0.01
+    },
+    "isolation": {
+      "board_x": 4.0,
+      "board_y": 4.0,
+      "board_width": 181.0,
+      "board_height": 166.0,
+      "origin_x": 5,
+      "origin_y": 5,
+      "feed": 600,
+      "power": 200,
+      "contour_count": 50,
+      "contour_offset": 0.01,
+      "passes": 1
+    }
+  },
+  "python": "3.12.10",
+  "qt": "6.12.0",
+  "shapely": "2.2.0",
+  "notes": "Start generation to Qt frameSwapped, without calculating the burn footprint. First-frame paint includes glFinish. Application/GL startup and board fitting excluded. Empty application cache per run; filesystem/driver caches may be warm. Exports deferred as in production.",
+  "runs": [
+    {
+      "stages": {
+        "import_s": [
+          2.16216600000007
+        ],
+        "isolation_s": [
+          34.086207399999694
+        ],
+        "painter_paths_s": [
+          9.76999999693362e-05,
+          0.016425300000264542,
+          0.00047930000073392875
+        ],
+        "motion_paths_s": [
+          3.8961305000011635
+        ],
+        "paths_scene_setup_s": [
+          0.006131500000265078
+        ]
+      },
+      "milestones": {
+        "paths_worker_ready_s": 87.72295769999982,
+        "paths_received_s": 87.73382029999993,
+        "paths_displayed_s": 87.80478459999904
+      },
+      "paints": {
+        "paths": {
+          "paint_and_gpu_finish_s": 0.02786510000078124,
+          "completed_s": 87.78820259999884
+        }
+      },
+      "meshes": [
+        {
+          "layer": "Board",
+          "seconds": 0.00015840000014577527,
+          "bytes": 576
+        },
+        {
+          "layer": "Copper",
+          "seconds": 0.22138030000132858,
+          "bytes": 876456
+        },
+        {
+          "layer": "Problems",
+          "seconds": 0.0006522999992739642,
+          "bytes": 30240
+        },
+        {
+          "layer": "Exposure",
+          "seconds": 47.26662099999885,
+          "bytes": 689343840
+        },
+        {
+          "layer": "Travel",
+          "seconds": 0.0653969999984838,
+          "bytes": 2704176
+        }
+      ],
+      "progress": [
+        {
+          "value": 0,
+          "stage": "Starting isolation",
+          "elapsed_s": 0.002342599998883088
+        },
+        {
+          "value": 5,
+          "stage": "Reading copper artwork",
+          "elapsed_s": 0.0034094000002369285
+        },
+        {
+          "value": 10,
+          "stage": "Calculating laser clearance",
+          "elapsed_s": 2.1656342999995104
+        },
+        {
+          "value": 20,
+          "stage": "Generating contour 1 of 50",
+          "elapsed_s": 3.563112899999396
+        },
+        {
+          "value": 20,
+          "stage": "Generating contour 2 of 50",
+          "elapsed_s": 7.735688599999776
+        },
+        {
+          "value": 21,
+          "stage": "Generating contour 3 of 50",
+          "elapsed_s": 8.79690329999903
+        },
+        {
+          "value": 22,
+          "stage": "Generating contour 4 of 50",
+          "elapsed_s": 9.719153599999117
+        },
+        {
+          "value": 23,
+          "stage": "Generating contour 5 of 50",
+          "elapsed_s": 10.7485087999994
+        },
+        {
+          "value": 24,
+          "stage": "Generating contour 6 of 50",
+          "elapsed_s": 11.723435099998824
+        },
+        {
+          "value": 24,
+          "stage": "Generating contour 7 of 50",
+          "elapsed_s": 12.763776199999484
+        },
+        {
+          "value": 25,
+          "stage": "Generating contour 8 of 50",
+          "elapsed_s": 13.798823099999936
+        },
+        {
+          "value": 26,
+          "stage": "Generating contour 9 of 50",
+          "elapsed_s": 14.883571599999414
+        },
+        {
+          "value": 27,
+          "stage": "Generating contour 10 of 50",
+          "elapsed_s": 16.02896249999867
+        },
+        {
+          "value": 28,
+          "stage": "Generating contour 11 of 50",
+          "elapsed_s": 17.22012960000029
+        },
+        {
+          "value": 28,
+          "stage": "Generating contour 12 of 50",
+          "elapsed_s": 18.324076900000364
+        },
+        {
+          "value": 29,
+          "stage": "Generating contour 13 of 50",
+          "elapsed_s": 19.523214400000143
+        },
+        {
+          "value": 30,
+          "stage": "Generating contour 14 of 50",
+          "elapsed_s": 21.04398029999902
+        },
+        {
+          "value": 31,
+          "stage": "Generating contour 15 of 50",
+          "elapsed_s": 22.104830299998866
+        },
+        {
+          "value": 32,
+          "stage": "Generating contour 16 of 50",
+          "elapsed_s": 22.558619699999326
+        },
+        {
+          "value": 32,
+          "stage": "Generating contour 17 of 50",
+          "elapsed_s": 23.15704360000018
+        },
+        {
+          "value": 33,
+          "stage": "Generating contour 18 of 50",
+          "elapsed_s": 23.5339544999988
+        },
+        {
+          "value": 34,
+          "stage": "Generating contour 19 of 50",
+          "elapsed_s": 23.91012579999915
+        },
+        {
+          "value": 35,
+          "stage": "Generating contour 20 of 50",
+          "elapsed_s": 24.40423649999866
+        },
+        {
+          "value": 36,
+          "stage": "Generating contour 21 of 50",
+          "elapsed_s": 24.769717199998922
+        },
+        {
+          "value": 36,
+          "stage": "Generating contour 22 of 50",
+          "elapsed_s": 25.130338899998605
+        },
+        {
+          "value": 37,
+          "stage": "Generating contour 23 of 50",
+          "elapsed_s": 25.693029199999728
+        },
+        {
+          "value": 38,
+          "stage": "Generating contour 24 of 50",
+          "elapsed_s": 26.016814999999042
+        },
+        {
+          "value": 39,
+          "stage": "Generating contour 25 of 50",
+          "elapsed_s": 26.324424000000363
+        },
+        {
+          "value": 40,
+          "stage": "Generating contour 26 of 50",
+          "elapsed_s": 26.639692499999
+        },
+        {
+          "value": 40,
+          "stage": "Generating contour 27 of 50",
+          "elapsed_s": 26.9275875000003
+        },
+        {
+          "value": 41,
+          "stage": "Generating contour 28 of 50",
+          "elapsed_s": 27.204615799999374
+        },
+        {
+          "value": 42,
+          "stage": "Generating contour 29 of 50",
+          "elapsed_s": 27.478782000000137
+        },
+        {
+          "value": 43,
+          "stage": "Generating contour 30 of 50",
+          "elapsed_s": 27.739746899998863
+        },
+        {
+          "value": 44,
+          "stage": "Generating contour 31 of 50",
+          "elapsed_s": 28.027713599998606
+        },
+        {
+          "value": 44,
+          "stage": "Generating contour 32 of 50",
+          "elapsed_s": 28.28243680000014
+        },
+        {
+          "value": 45,
+          "stage": "Generating contour 33 of 50",
+          "elapsed_s": 28.864992799999527
+        },
+        {
+          "value": 46,
+          "stage": "Generating contour 34 of 50",
+          "elapsed_s": 29.085350399998788
+        },
+        {
+          "value": 47,
+          "stage": "Generating contour 35 of 50",
+          "elapsed_s": 29.319569299999785
+        },
+        {
+          "value": 48,
+          "stage": "Generating contour 36 of 50",
+          "elapsed_s": 29.544822300000305
+        },
+        {
+          "value": 48,
+          "stage": "Generating contour 37 of 50",
+          "elapsed_s": 29.76589739999872
+        },
+        {
+          "value": 49,
+          "stage": "Generating contour 38 of 50",
+          "elapsed_s": 29.97258409999995
+        },
+        {
+          "value": 50,
+          "stage": "Generating contour 39 of 50",
+          "elapsed_s": 30.155712499999936
+        },
+        {
+          "value": 51,
+          "stage": "Generating contour 40 of 50",
+          "elapsed_s": 30.35285449999901
+        },
+        {
+          "value": 52,
+          "stage": "Generating contour 41 of 50",
+          "elapsed_s": 30.568394199999602
+        },
+        {
+          "value": 52,
+          "stage": "Generating contour 42 of 50",
+          "elapsed_s": 30.764341399999466
+        },
+        {
+          "value": 53,
+          "stage": "Generating contour 43 of 50",
+          "elapsed_s": 30.95089199999893
+        },
+        {
+          "value": 54,
+          "stage": "Generating contour 44 of 50",
+          "elapsed_s": 31.133898899999622
+        },
+        {
+          "value": 55,
+          "stage": "Generating contour 45 of 50",
+          "elapsed_s": 31.331112899999425
+        },
+        {
+          "value": 56,
+          "stage": "Generating contour 46 of 50",
+          "elapsed_s": 31.538058299998738
+        },
+        {
+          "value": 56,
+          "stage": "Generating contour 47 of 50",
+          "elapsed_s": 31.704717399999936
+        },
+        {
+          "value": 57,
+          "stage": "Generating contour 48 of 50",
+          "elapsed_s": 32.22947550000026
+        },
+        {
+          "value": 58,
+          "stage": "Generating contour 49 of 50",
+          "elapsed_s": 32.390626899999916
+        },
+        {
+          "value": 59,
+          "stage": "Generating contour 50 of 50",
+          "elapsed_s": 32.600356199998714
+        },
+        {
+          "value": 60,
+          "stage": "Checking inaccessible copper",
+          "elapsed_s": 32.74957659999927
+        },
+        {
+          "value": 70,
+          "stage": "Copper checks complete",
+          "elapsed_s": 35.88244139999915
+        },
+        {
+          "value": 75,
+          "stage": "Validating isolation paths",
+          "elapsed_s": 35.924930699999095
+        },
+        {
+          "value": 80,
+          "stage": "Preparing isolation path preview",
+          "elapsed_s": 36.25184970000009
+        },
+        {
+          "value": 100,
+          "stage": "Isolation paths ready; burn footprint not calculated",
+          "elapsed_s": 87.72193329999936
+        }
+      ],
+      "renderer": "Intel(R) UHD Graphics 730",
+      "viewport": [
+        884,
+        492
+      ],
+      "dpr": 1.25,
+      "visible_layers": [
+        "Board",
+        "Copper",
+        "Outlines",
+        "Burn footprint",
+        "Exposure",
+        "Problems"
+      ],
+      "worker_generation_s": 36.24950759999956,
+      "worker_preview_s": 51.469915700001366,
+      "issues": [
+        "Warning: Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.",
+        "Warning: 2 isolation contour(s) collapsed at export precision (0.0001 mm) and were skipped. Review the marked locations."
+      ],
+      "summary": "50 contour levels \u2022 18780 loops \u2022 4,805,890 movements",
+      "memory": {
+        "working_set_mb": 1361.76171875,
+        "peak_working_set_mb": 3996.45703125
+      },
+      "completed_plan_sha256": "3c57a56f4e368c7aee2b0e192b62d0c692952f4ab6abb794754fa211adbaedee",
+      "gpu_buffer_count": 4
+    },
+    {
+      "stages": {
+        "import_s": [
+          2.3767115999999078
+        ],
+        "isolation_s": [
+          34.77439419999973
+        ],
+        "painter_paths_s": [
+          0.0012278999984118855,
+          0.020354000000224914,
+          0.00046800000018265564
+        ],
+        "motion_paths_s": [
+          3.6548973999997543
+        ],
+        "paths_scene_setup_s": [
+          0.0056668999986868585
+        ]
+      },
+      "milestones": {
+        "paths_worker_ready_s": 82.90766470000017,
+        "paths_received_s": 82.91475490000084,
+        "paths_displayed_s": 82.97645580000062
+      },
+      "paints": {
+        "paths": {
+          "paint_and_gpu_finish_s": 0.022795599999881233,
+          "completed_s": 82.95947060000071
+        }
+      },
+      "meshes": [
+        {
+          "layer": "Board",
+          "seconds": 0.00010879999899771065,
+          "bytes": 576
+        },
+        {
+          "layer": "Copper",
+          "seconds": 0.21960559999934048,
+          "bytes": 876456
+        },
+        {
+          "layer": "Problems",
+          "seconds": 0.001351799999611103,
+          "bytes": 30240
+        },
+        {
+          "layer": "Exposure",
+          "seconds": 41.786768400001165,
+          "bytes": 689343840
+        },
+        {
+          "layer": "Travel",
+          "seconds": 0.061381200001051184,
+          "bytes": 2704176
+        }
+      ],
+      "progress": [
+        {
+          "value": 0,
+          "stage": "Starting isolation",
+          "elapsed_s": 0.006285100000241073
+        },
+        {
+          "value": 5,
+          "stage": "Reading copper artwork",
+          "elapsed_s": 0.009319599999798811
+        },
+        {
+          "value": 10,
+          "stage": "Calculating laser clearance",
+          "elapsed_s": 2.386094999999841
+        },
+        {
+          "value": 20,
+          "stage": "Generating contour 1 of 50",
+          "elapsed_s": 3.9611758000010013
+        },
+        {
+          "value": 20,
+          "stage": "Generating contour 2 of 50",
+          "elapsed_s": 8.388962600000013
+        },
+        {
+          "value": 21,
+          "stage": "Generating contour 3 of 50",
+          "elapsed_s": 9.642847700000857
+        },
+        {
+          "value": 22,
+          "stage": "Generating contour 4 of 50",
+          "elapsed_s": 11.173551300000327
+        },
+        {
+          "value": 23,
+          "stage": "Generating contour 5 of 50",
+          "elapsed_s": 12.144830400000501
+        },
+        {
+          "value": 24,
+          "stage": "Generating contour 6 of 50",
+          "elapsed_s": 13.126824900000429
+        },
+        {
+          "value": 24,
+          "stage": "Generating contour 7 of 50",
+          "elapsed_s": 14.186803700000382
+        },
+        {
+          "value": 25,
+          "stage": "Generating contour 8 of 50",
+          "elapsed_s": 15.236277500000142
+        },
+        {
+          "value": 26,
+          "stage": "Generating contour 9 of 50",
+          "elapsed_s": 17.049418000000514
+        },
+        {
+          "value": 27,
+          "stage": "Generating contour 10 of 50",
+          "elapsed_s": 18.12995090000004
+        },
+        {
+          "value": 28,
+          "stage": "Generating contour 11 of 50",
+          "elapsed_s": 19.161875699999655
+        },
+        {
+          "value": 28,
+          "stage": "Generating contour 12 of 50",
+          "elapsed_s": 20.165865900000426
+        },
+        {
+          "value": 29,
+          "stage": "Generating contour 13 of 50",
+          "elapsed_s": 21.62471170000026
+        },
+        {
+          "value": 30,
+          "stage": "Generating contour 14 of 50",
+          "elapsed_s": 23.07707710000068
+        },
+        {
+          "value": 31,
+          "stage": "Generating contour 15 of 50",
+          "elapsed_s": 24.10786630000075
+        },
+        {
+          "value": 32,
+          "stage": "Generating contour 16 of 50",
+          "elapsed_s": 24.55065690000083
+        },
+        {
+          "value": 32,
+          "stage": "Generating contour 17 of 50",
+          "elapsed_s": 24.961371900000813
+        },
+        {
+          "value": 33,
+          "stage": "Generating contour 18 of 50",
+          "elapsed_s": 25.357205700000122
+        },
+        {
+          "value": 34,
+          "stage": "Generating contour 19 of 50",
+          "elapsed_s": 25.753870800001096
+        },
+        {
+          "value": 35,
+          "stage": "Generating contour 20 of 50",
+          "elapsed_s": 26.164195200000904
+        },
+        {
+          "value": 36,
+          "stage": "Generating contour 21 of 50",
+          "elapsed_s": 26.518805100000463
+        },
+        {
+          "value": 36,
+          "stage": "Generating contour 22 of 50",
+          "elapsed_s": 26.858528900000238
+        },
+        {
+          "value": 37,
+          "stage": "Generating contour 23 of 50",
+          "elapsed_s": 27.19389779999983
+        },
+        {
+          "value": 38,
+          "stage": "Generating contour 24 of 50",
+          "elapsed_s": 27.508692299999893
+        },
+        {
+          "value": 39,
+          "stage": "Generating contour 25 of 50",
+          "elapsed_s": 27.83039160000044
+        },
+        {
+          "value": 40,
+          "stage": "Generating contour 26 of 50",
+          "elapsed_s": 28.14957719999984
+        },
+        {
+          "value": 40,
+          "stage": "Generating contour 27 of 50",
+          "elapsed_s": 28.4417212999997
+        },
+        {
+          "value": 41,
+          "stage": "Generating contour 28 of 50",
+          "elapsed_s": 29.294980200000282
+        },
+        {
+          "value": 42,
+          "stage": "Generating contour 29 of 50",
+          "elapsed_s": 29.551688900000954
+        },
+        {
+          "value": 43,
+          "stage": "Generating contour 30 of 50",
+          "elapsed_s": 29.842856200000824
+        },
+        {
+          "value": 44,
+          "stage": "Generating contour 31 of 50",
+          "elapsed_s": 30.08880760000102
+        },
+        {
+          "value": 44,
+          "stage": "Generating contour 32 of 50",
+          "elapsed_s": 30.322531400001026
+        },
+        {
+          "value": 45,
+          "stage": "Generating contour 33 of 50",
+          "elapsed_s": 30.559051700000055
+        },
+        {
+          "value": 46,
+          "stage": "Generating contour 34 of 50",
+          "elapsed_s": 30.786775300000954
+        },
+        {
+          "value": 47,
+          "stage": "Generating contour 35 of 50",
+          "elapsed_s": 31.015898100000413
+        },
+        {
+          "value": 48,
+          "stage": "Generating contour 36 of 50",
+          "elapsed_s": 31.232285300000513
+        },
+        {
+          "value": 48,
+          "stage": "Generating contour 37 of 50",
+          "elapsed_s": 31.44093260000045
+        },
+        {
+          "value": 49,
+          "stage": "Generating contour 38 of 50",
+          "elapsed_s": 31.64635570000064
+        },
+        {
+          "value": 50,
+          "stage": "Generating contour 39 of 50",
+          "elapsed_s": 31.838574700001118
+        },
+        {
+          "value": 51,
+          "stage": "Generating contour 40 of 50",
+          "elapsed_s": 32.025196000000506
+        },
+        {
+          "value": 52,
+          "stage": "Generating contour 41 of 50",
+          "elapsed_s": 32.20935730000019
+        },
+        {
+          "value": 52,
+          "stage": "Generating contour 42 of 50",
+          "elapsed_s": 32.394153400000505
+        },
+        {
+          "value": 53,
+          "stage": "Generating contour 43 of 50",
+          "elapsed_s": 32.56793870000001
+        },
+        {
+          "value": 54,
+          "stage": "Generating contour 44 of 50",
+          "elapsed_s": 32.73287580000033
+        },
+        {
+          "value": 55,
+          "stage": "Generating contour 45 of 50",
+          "elapsed_s": 32.900985899999796
+        },
+        {
+          "value": 56,
+          "stage": "Generating contour 46 of 50",
+          "elapsed_s": 33.06573899999967
+        },
+        {
+          "value": 56,
+          "stage": "Generating contour 47 of 50",
+          "elapsed_s": 33.25575740000022
+        },
+        {
+          "value": 57,
+          "stage": "Generating contour 48 of 50",
+          "elapsed_s": 33.41583999999966
+        },
+        {
+          "value": 58,
+          "stage": "Generating contour 49 of 50",
+          "elapsed_s": 33.558427400001165
+        },
+        {
+          "value": 59,
+          "stage": "Generating contour 50 of 50",
+          "elapsed_s": 33.69870550000087
+        },
+        {
+          "value": 60,
+          "stage": "Checking inaccessible copper",
+          "elapsed_s": 33.83668910000051
+        },
+        {
+          "value": 70,
+          "stage": "Copper checks complete",
+          "elapsed_s": 36.82714940000005
+        },
+        {
+          "value": 75,
+          "stage": "Validating isolation paths",
+          "elapsed_s": 36.865065899999536
+        },
+        {
+          "value": 80,
+          "stage": "Preparing isolation path preview",
+          "elapsed_s": 37.160515400000804
+        },
+        {
+          "value": 100,
+          "stage": "Isolation paths ready; burn footprint not calculated",
+          "elapsed_s": 82.90727880000122
+        }
+      ],
+      "renderer": "Intel(R) UHD Graphics 730",
+      "viewport": [
+        884,
+        492
+      ],
+      "dpr": 1.25,
+      "visible_layers": [
+        "Board",
+        "Copper",
+        "Outlines",
+        "Burn footprint",
+        "Exposure",
+        "Problems"
+      ],
+      "worker_generation_s": 37.1542300000001,
+      "worker_preview_s": 45.74676459999864,
+      "issues": [
+        "Warning: Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.",
+        "Warning: 2 isolation contour(s) collapsed at export precision (0.0001 mm) and were skipped. Review the marked locations."
+      ],
+      "summary": "50 contour levels \u2022 18780 loops \u2022 4,805,890 movements",
+      "memory": {
+        "working_set_mb": 4036.7890625,
+        "peak_working_set_mb": 9065.7421875
+      },
+      "completed_plan_sha256": "3c57a56f4e368c7aee2b0e192b62d0c692952f4ab6abb794754fa211adbaedee",
+      "gpu_buffer_count": 4
+    }
+  ]
+}

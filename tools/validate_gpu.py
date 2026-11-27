@@ -1,7 +1,9 @@
 """Native GPU visual and lifecycle checks; run separately from benchmarks."""
 import os
+import math
 from pathlib import Path
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -35,9 +37,19 @@ def main():
     view.display(result, {})
 
     def settle():
-        for _ in range(3):
+        stable = 0
+        previous = None
+        for _ in range(1000):
             view.viewport().repaint()
             app.processEvents()
+            viewport = view.viewport()
+            current = viewport.render_stats['overview_builds'] if view.gpu_enabled else None
+            stable = stable+1 if current == previous and viewport.pending_overview is None else 0
+            previous = current
+            if stable >= 3:
+                break
+        else:
+            raise AssertionError('Preview tile construction did not converge')
         assert not view.viewport().error, view.viewport().error
         return view.screen().grabWindow(view.winId()).toImage()
 
@@ -67,11 +79,108 @@ def main():
     view.layers['Copper'].setVisible(False)
     image = settle()
     assert pixel(image, 1, 1).name() != COLORS['Copper'], 'Layer toggle failed'
+    # Large paths exercise overview rasterization and spatially culled vectors.
+    dense = QPainterPath()
+    for center_x, center_y in ((5, -5), (15, -8)):
+        dense.moveTo(center_x+2, center_y)
+        for index in range(1, 40001):
+            angle = index*math.tau/40000
+            dense.lineTo(center_x+2*math.cos(angle), center_y+2*math.sin(angle))
+    data = gpu_display({'layers': {'Exposure': dense}}, {})
+    # Persist/reopen the large, spatially partitioned mesh before rendering it.
+    from tracecam.project import save_project, load_project
+    from tracecam.ui import DEFAULTS
+    with tempfile.TemporaryDirectory() as directory:
+        project = Path(directory)/'native.tracecam'
+        data.update(artifacts={}, issues=[], regions=[], ready=False, summary='Saved dense preview')
+        camera = dict(transform=[1, 0, 0, 1, 0, 0], center=[0, 0], visible={'Exposure': True})
+        save_project(project, {'machine': DEFAULTS['machine'], 'isolation': DEFAULTS['isolation']},
+                     '', b'', data, camera)
+        loaded = load_project(project, gpu=True)['result']
+        assert loaded['gpu_meshes'] == data['gpu_meshes'], 'Project changed spatial mesh payloads'
+        assert loaded['layers'] == data['layers'], 'Project changed preview paths'
+        data = loaded
+    viewport = view.viewport()
+    build_tile = viewport.build_overview_tile
+    def checked_build(*args, **kwargs):
+        before = viewport.render_stats['segments']
+        bitmap = build_tile(*args, **kwargs)
+        assert viewport.render_stats['segments']-before <= 32768, 'Tile exceeded segment work budget'
+        return bitmap
+    viewport.build_overview_tile = checked_build
+    view.display(data, {})
+    image = settle()
+    viewport = view.viewport()
+    assert not viewport.overview_error, viewport.overview_error
+    assert viewport.render_stats['overview_builds'] > 0, 'Overview was not built'
+    assert viewport.render_stats['overview_hits'] > 0, 'Overview was not reused'
+    assert pixel(image, 5, 3).red() > pixel(image, 5, 3).green()+30, 'Cached line missing'
+    assert pixel(image, 5, 5).name() != COLORS['Exposure'], 'Overview filled a hole'
+    assert pixel(image, 10, 5).name() != COLORS['Exposure'], 'Overview joined disconnected loops'
+    item = view.layers['Exposure']
+    item.overview_enabled = False
+    image = settle()
+    assert pixel(image, 5, 3).red() > pixel(image, 5, 3).green()+30, 'Vector line missing'
+    item.overview_enabled = True
+    view.scale(4, 4)
+    view.centerOn(5, -3)
+    builds = viewport.render_stats['overview_builds']
+    image = settle()
+    assert viewport.render_stats['overview_builds'] > builds, 'Intermediate overview not built'
+    assert pixel(image, 5, 3).red() > pixel(image, 5, 3).green()+30
+    cached_keys = set(viewport.overviews.entries)
+    view.centerOn(5.2, -3)
+    image = settle()
+    assert cached_keys <= set(viewport.overviews.entries), 'Pan discarded reusable tiles'
+    builds = viewport.render_stats['overview_builds']
+    view.centerOn(5, -3)
+    settle()
+    assert viewport.render_stats['overview_builds'] == builds, 'Return pan rebuilt cached tiles'
+    view.centerOn(15, -6)
+    image = settle()
+    assert pixel(image, 15, 6).red() > pixel(image, 15, 6).green()+30, 'Panning exposed a stale cropped overview'
+    view.resize(1600, 800)
+    image = settle()
+    assert pixel(image, 15, 6).red() > pixel(image, 15, 6).green()+30, 'Resize lost the cached layer'
+    view.resize(800, 600)
+    view.fit()
+    view.scale(50, 50)
+    view.centerOn(5, -3)
+    before = viewport.render_stats['segments']
+    hits = viewport.render_stats['overview_hits']
+    image = settle()
+    assert viewport.render_stats['overview_hits'] == hits, 'Deep zoom used raster overview'
+    assert 0 < viewport.render_stats['segments']-before < data['gpu_meshes']['Exposure'].count*2, 'Detailed view failed to cull tiles'
+    assert pixel(image, 5, 3).red() > pixel(image, 5, 3).green()+30, 'Zoomed line missing'
+    assert viewport.buffers.bytes <= viewport.buffers.budget
+    assert viewport.overviews.bytes <= viewport.overviews.budget
+    # A hidden layer must not be rendered from a stale overview.
+    item.setVisible(False)
+    image = settle()
+    assert pixel(image, 5, 3).name() != COLORS['Exposure']
+    # Exercise the bounded expanded-tile fallback on the same native context.
+    viewport.makeCurrent()
+    viewport.clear_buffers()
+    instanced = viewport.instanced
+    viewport.instanced = False
+    viewport.buffers.budget = 128*1024
+    viewport.doneCurrent()
+    item.setVisible(True)
+    view.fit()
+    image = settle()
+    assert pixel(image, 5, 3).red() > pixel(image, 5, 3).green()+30, 'Legacy line fallback failed'
+    assert viewport.buffers.bytes <= viewport.buffers.budget
+    viewport.makeCurrent()
+    viewport.clear_buffers()
+    viewport.instanced = instanced
+    viewport.buffers.budget = 128*1024*1024
+    viewport.doneCurrent()
     # Replacing a job must discard old buffers, and expose the new geometry only.
     replacement = box(20, 20, 22, 22)
     view.display(gpu_display({'layers': {'Copper': painter_path(replacement)}}, {'Copper': replacement}), {})
     image = settle()
     assert len(view.viewport().buffers) == 1
+    assert len(view.viewport().overviews) == 0, 'Replacing the job retained old overview images'
     assert pixel(image, 21, 21).name() == COLORS['Copper']
     # Exercise runtime fallback rather than silently accepting a blank preview.
     view.gpu_failed('validation: simulated device failure')

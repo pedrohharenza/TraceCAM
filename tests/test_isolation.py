@@ -253,6 +253,32 @@ class IsolationTests(unittest.TestCase):
         copper = Copper(geometry, geometry.bounds, (0, 0), 1, 'fixture')
         return generate_isolation(copper, self.machine, replace(self.settings, **settings))
 
+    def test_collapsed_contours_warn_and_preserve_locations(self):
+        from unittest.mock import patch
+        from tracecam.isolation import with_burn_footprint
+        baseline = self.plan()
+        tiny = box(20.00001, 20.00001, 20.00002, 20.00002)
+        valid = box(4, 4, 11, 11)
+        for deferred in (False, True):
+            with patch('tracecam.isolation._contours', return_value=[unary_union([valid, tiny])]):
+                copper = Copper(baseline.copper, baseline.copper.bounds, (0, 0), 1, 'fixture')
+                plan = generate_isolation(copper, self.machine, self.settings,
+                                          include_footprint=not deferred)
+            self.assertFalse(plan.issues)
+            self.assertTrue(any('collapsed at export precision' in w for w in plan.warnings))
+            self.assertTrue(plan.inaccessible.covers(tiny.boundary))
+            self.assertEqual(len(plan.paths), 1)
+            self.assertTrue(gcode(plan.job))
+            complete = with_burn_footprint(plan)
+            self.assertEqual(complete.warnings, plan.warnings)
+            self.assertEqual(complete.inaccessible.wkb, plan.inaccessible.wkb)
+
+    def test_all_collapsed_contours_still_fail(self):
+        from unittest.mock import patch
+        with patch('tracecam.isolation._contours', return_value=[box(20.00001, 20.00001, 20.00002, 20.00002)]):
+            with self.assertRaisesRegex(ValueError, 'no isolation paths'):
+                self.plan()
+
     def test_elliptical_offset_and_rounded_footprint_clearance(self):
         plan = self.plan()
         self.assertFalse(plan.issues)
@@ -287,14 +313,14 @@ class IsolationTests(unittest.TestCase):
                 self.assertEqual(plan.footprint.intersection(shape).area, 0)
 
     def test_explicit_contours_offset_and_repeated_passes(self):
-        single = self.plan(contour_count=5, contour_offset=0.05)
-        repeated = self.plan(contour_count=5, contour_offset=0.05, passes=2)
+        single = self.plan(contour_count=5, contour_offset=0.05, path_tolerance=0)
+        repeated = self.plan(contour_count=5, contour_offset=0.05, passes=2, path_tolerance=0)
         self.assertFalse(single.issues)
         self.assertEqual(single.contour_count, 5)
         self.assertEqual(len(single.paths), 5)
         self.assertEqual(len(repeated.job.moves), 2 * len(single.job.moves))
         self.assertGreater(single.footprint.bounds[2], 10.3)
-        self.assertEqual(single.job.moves, self.plan(contour_count=5, contour_offset=0.05).job.moves)
+        self.assertEqual(single.job.moves, self.plan(contour_count=5, contour_offset=0.05, path_tolerance=0).job.moves)
         for a, b in zip(single.paths, single.paths[1:]):
             for axis in (0, 1):
                 self.assertAlmostEqual(a.bounds[axis] - b.bounds[axis], 0.05, places=4)
@@ -302,7 +328,7 @@ class IsolationTests(unittest.TestCase):
                 self.assertAlmostEqual(b.bounds[axis] - a.bounds[axis], 0.05, places=4)
 
     def test_large_isolation_job_exports_without_movement_cap(self):
-        plan = self.plan(contour_count=10, passes=100)
+        plan = self.plan(contour_count=20, passes=100)
         self.assertFalse(plan.issues)
         self.assertGreater(len(plan.job.moves), 100_000)
         motion_count = sum(line.startswith(('G0 ', 'G1 ')) for line in gcode(plan.job).splitlines())
@@ -311,7 +337,7 @@ class IsolationTests(unittest.TestCase):
     def test_offset_for_diagonals_and_holes(self):
         from shapely.affinity import rotate
         geometry = rotate(box(10, 10, 20, 20).difference(Point(15, 15).buffer(2)), 30)
-        plan = self.plan(geometry, contour_count=2, contour_offset=0.05)
+        plan = self.plan(geometry, contour_count=2, contour_offset=0.05, path_tolerance=0)
         self.assertFalse(plan.issues)
         self.assertEqual(len(plan.paths), 4)
         first, second = plan.paths[:2], plan.paths[2:]
@@ -322,13 +348,51 @@ class IsolationTests(unittest.TestCase):
             for point in list(path.coords)[::max(1, len(path.coords)//20)]:
                 self.assertAlmostEqual(Point(point).distance(boundary), 0.05, delta=0.0002)
 
+    def test_movement_simplification_preserves_loops_clearance_and_error_budget(self):
+        from shapely import hausdorff_distance
+        geometry = box(5, 5, 15, 15).difference(Point(10, 10).buffer(2, quad_segs=128))
+        original = self.plan(geometry, contour_count=3, path_tolerance=0)
+        optimized = self.plan(geometry, contour_count=3, path_tolerance=.0005)
+        self.assertFalse(optimized.issues)
+        self.assertLess(len(optimized.job.moves), len(original.job.moves))
+        self.assertEqual(len(optimized.paths), len(original.paths))
+        for before, after in zip(original.paths, optimized.paths):
+            self.assertTrue(after.is_ring)
+            self.assertLessEqual(hausdorff_distance(before, after, densify=.1), .0005)
+        self.assertEqual(optimized.footprint.intersection(geometry).area, 0)
+        self.assertTrue(optimized.board.covers(optimized.footprint))
+        self.assertEqual(optimized.job, self.plan(geometry, contour_count=3).job)
+
+    def test_simplification_falls_back_when_rounded_candidate_is_unsafe(self):
+        from unittest.mock import patch
+        from tracecam.isolation import _optimized_path, _rounded_ring_coordinates
+        from shapely import STRtree
+        coords = _rounded_ring_coordinates(Point(10, 10).buffer(2, quad_segs=64).exterior)
+        with patch('tracecam.isolation._clearance_violation', side_effect=[True, True, True, False]):
+            fallback = _optimized_path(coords, .01, .1, .05, STRtree([]), 1, box(0, 0, 40, 40))
+        self.assertEqual(fallback[0].tolist(), coords.tolist())
+        self.assertFalse(fallback[3])
+        self.assertFalse(fallback[4])
+        for failure in ('copper', 'bounds'):
+            with self.subTest(failure=failure):
+                # Every simplified attempt fails; the original remains available
+                # and retains its blocking issue rather than silently dropping it.
+                with patch('tracecam.isolation._clearance_violation', return_value=failure == 'copper'):
+                    result = _optimized_path(coords, .01, .1, .05, STRtree([]), 1,
+                                             box(0, 0, 40, 40) if failure == 'copper' else box(0, 0, 1, 1))
+                self.assertEqual(result[0].tolist(), coords.tolist())
+                self.assertTrue(result[3] if failure == 'copper' else result[4])
+
     def test_board_bounds_and_invalid_settings(self):
+        for count in (1, 101, 999):
+            self.assertEqual(replace(self.settings, contour_count=count).contour_count, count)
         self.assertTrue(self.plan(board_x=5, board_y=5, board_width=5, board_height=5).issues)
         for values in ({'board_width': 51}, {'board_width': 1}, {'power': 1001},
-                       {'contour_count': 0}, {'contour_count': 101}, {'contour_count': True},
+                       {'contour_count': 0}, {'contour_count': 1000}, {'contour_count': True},
                        {'contour_count': 1.5}, {'contour_offset': 0}, {'contour_offset': -0.1},
                        {'contour_offset': math.inf}, {'contour_offset': 0.00001}, {'passes': True},
-                       {'passes': 0}, {'feed': math.nan}):
+                       {'passes': 0}, {'feed': math.nan}, {'path_tolerance': -1},
+                       {'path_tolerance': math.nan}, {'path_tolerance': math.inf}, {'path_tolerance': True}):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 self.plan(**values)
 

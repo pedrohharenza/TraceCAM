@@ -82,8 +82,9 @@ def main():
             center = view.mapToScene(view.viewport().rect().center())
             app.processEvents()
             if backend == 'gpu':
+                from tracecam.gpu import mesh_bytes
                 result.update(renderer=view.viewport().renderer,
-                              gpu_bytes=sum(len(mesh.vertices) for mesh in data['gpu_meshes'].values()),
+                              gpu_bytes=sum(mesh_bytes(mesh) for mesh in data['gpu_meshes'].values()),
                               samples=view.viewport().format().samples())
 
             def redraw():

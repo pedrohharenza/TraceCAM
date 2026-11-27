@@ -1,9 +1,12 @@
 """Display-only OpenGL meshes. Geometry preparation never needs a GL context."""
 from dataclasses import dataclass
+from collections import OrderedDict
+import math
+import time
 import numpy as np
-from PySide6.QtCore import QRectF, Signal
-from PySide6.QtGui import QColor, QSurfaceFormat, QVector2D, QVector4D
-from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram
+from PySide6.QtCore import QRectF, Signal, Qt, QTimer
+from PySide6.QtGui import QColor, QSurfaceFormat, QVector2D, QVector4D, QTransform, QImage, QPainter
+from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram, QOpenGLFramebufferObject
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QGraphicsItem
 
@@ -15,6 +18,48 @@ class Mesh:
     bounds: tuple
     lines: bool = False
     levels: tuple = ()
+    tiles: tuple = ()
+
+
+class ResourceCache:
+    """Byte-bounded LRU for context-owned buffers or disposable overview images."""
+    def __init__(self, budget, dispose=lambda value: None):
+        self.budget, self.dispose = budget, dispose
+        self.entries = OrderedDict()
+        self.bytes = 0
+
+    def __len__(self):
+        return len(self.entries)
+
+    def items(self):
+        return ((key, entry[0]) for key, entry in self.entries.items())
+
+    def get(self, key):
+        entry = self.entries.pop(key, None)
+        if entry is not None:
+            self.entries[key] = entry
+            return entry[0]
+
+    def put(self, key, value, size):
+        if size > self.budget:
+            return False
+        old = self.entries.pop(key, None)
+        if old is not None:
+            self.bytes -= old[1]
+            self.dispose(old[0])
+        while self.bytes + size > self.budget:
+            _, (evicted, count) = self.entries.popitem(last=False)
+            self.bytes -= count
+            self.dispose(evicted)
+        self.entries[key] = value, size
+        self.bytes += size
+        return True
+
+    def clear(self):
+        for value, _ in self.entries.values():
+            self.dispose(value)
+        self.entries.clear()
+        self.bytes = 0
 
 
 def _fill_parts(geometry, vertex_limit=4096, depth=0):
@@ -96,7 +141,7 @@ def line_mesh(path, *, lod=False):
     if len(current_path) > 1:
         paths.append(current_path)
     mesh = _segment_mesh(segments)
-    if lod and segments:
+    if lod and segments and not mesh.tiles:
         from shapely.geometry import LineString
         from shapely import simplify
         from dataclasses import replace
@@ -109,7 +154,7 @@ def line_mesh(path, *, lod=False):
                 coords = list(curve.coords)
                 reduced.extend((*a, *b) for a, b in zip(coords, coords[1:]) if a != b)
             # Avoid storing nearly identical copies at adjacent zoom levels.
-            if len(reduced)*6 < previous_count*.8:
+            if len(reduced) < previous_count*.8:
                 level = _segment_mesh(reduced)
                 levels.append((tolerance, level))
                 previous_count = level.count
@@ -118,11 +163,55 @@ def line_mesh(path, *, lod=False):
 
 
 def _segment_mesh(segments):
-    if not segments:
+    if len(segments) == 0:
         return Mesh(b'', 0, (0, 0, 0, 0), True)
-    endpoints = np.repeat(np.asarray(segments), 6, axis=0)
-    corners = np.tile([(0, -1), (1, -1), (1, 1), (0, -1), (1, 1), (0, 1)], (len(segments), 1))
-    return mesh_from_vertices(np.column_stack((endpoints, corners)), True)
+    endpoints = np.asarray(segments, dtype=np.float32)
+    def leaf(values):
+        points = values.reshape(-1, 2)
+        return Mesh(values.tobytes(), len(values), (*points.min(axis=0), *points.max(axis=0)), True)
+    if len(endpoints) <= 32768:
+        return leaf(endpoints)
+    # Assign whole segments once; never cut lines at tile boundaries. Bounds
+    # include both endpoints, so long lines crossing a tile cannot disappear.
+    tiles = []
+    def partition(values):
+        if len(values) <= 8192:
+            tiles.append(leaf(values))
+            return
+        centers = (values[:, :2] + values[:, 2:]) * .5
+        axis = int(np.argmax(np.ptp(centers, axis=0)))
+        middle = len(values)//2
+        order = np.argpartition(centers[:, axis], middle)
+        partition(values[order[:middle]])
+        partition(values[order[middle:]])
+    partition(endpoints)
+    bounds = np.asarray([tile.bounds for tile in tiles])
+    return Mesh(b'', len(endpoints), (*bounds[:, :2].min(axis=0), *bounds[:, 2:].max(axis=0)),
+                True, tiles=tuple(tiles))
+
+
+def mesh_bytes(mesh):
+    return (len(mesh.vertices) + sum(mesh_bytes(tile) for tile in mesh.tiles)
+            + sum(mesh_bytes(level) for _, level in mesh.levels))
+
+
+def visible_tiles(mesh, rect, margin=0):
+    """Conservative culling includes the screen-space stroke and antialias fringe."""
+    tiles = mesh.tiles or (mesh,)
+    bounds = np.asarray([tile.bounds for tile in tiles])
+    keep = ((bounds[:, 0] <= rect.right()+margin) & (bounds[:, 2] >= rect.left()-margin)
+            & (bounds[:, 1] <= rect.bottom()+margin) & (bounds[:, 3] >= rect.top()-margin))
+    return [(int(index), tiles[index]) for index in np.flatnonzero(keep)]
+
+
+def overview_cells(rect, raster_scale):
+    """Stable 256-physical-pixel cells; pan/resize never changes their identity."""
+    if rect.isEmpty():
+        return []
+    size = 256/raster_scale
+    return [(column, row, QRectF(column*size, row*size, size, size))
+            for row in range(math.floor(rect.top()/size), math.ceil(rect.bottom()/size))
+            for column in range(math.floor(rect.left()/size), math.ceil(rect.right()/size))]
 
 
 def select_line_detail(mesh, pixels_per_unit):
@@ -179,7 +268,9 @@ varying float segmentLength;
 void main() {
     float dx = max(max(-local.x, local.x-segmentLength), 0.0);
     float distance = length(vec2(dx, local.y));
-    float coverage = clamp(radius + 0.5 - distance, 0.0, 1.0);
+    // Keep the requested width fully opaque, even between pixel centers.
+    // Fade only the extra one-pixel fringe allocated by LINE_VERTEX.
+    float coverage = 1.0 - smoothstep(radius, radius + 1.0, distance);
     if (dashed && mod(max(local.x,0.0), 6.0) > 4.0) discard;
     gl_FragColor = vec4(color.rgb, color.a * coverage);
 }
@@ -202,7 +293,15 @@ class GPUViewport(QOpenGLWidget):
         # composites the viewport or captures it via grabFramebuffer().
         self.setUpdateBehavior(QOpenGLWidget.UpdateBehavior.PartialUpdate)
         self.programs = {}
-        self.buffers = {}
+        self.buffers = ResourceCache(128*1024*1024, lambda buffer: buffer.destroy())
+        self.overviews = ResourceCache(48*1024*1024)
+        self.corners = None
+        self.instanced = False
+        self.overview_error = ''
+        self.pending_overview = None
+        self.overview_update_pending = False
+        self.overview_work_used = False
+        self.render_stats = dict(segments=0, uploads=0, overview_hits=0, overview_builds=0)
         self.error = ''
         self.renderer = ''
 
@@ -212,6 +311,15 @@ class GPUViewport(QOpenGLWidget):
             functions = self.context().functions()
             functions.initializeOpenGLFunctions()
             self.renderer = str(functions.glGetString(0x1F01))
+            version = self.context().format()
+            self.instanced = (version.majorVersion(), version.minorVersion()) >= (3, 3)
+            if self.instanced:
+                self.corners = QOpenGLBuffer(QOpenGLBuffer.VertexBuffer)
+                if not self.corners.create() or not self.corners.bind():
+                    raise RuntimeError('Could not allocate shared line corners')
+                corners = np.asarray([(0, -1), (1, -1), (1, 1), (0, -1), (1, 1), (0, 1)], dtype=np.float32).tobytes()
+                self.corners.allocate(corners, len(corners))
+                self.corners.release()
             for lines, vertex, fragment in ((False, FILL_VERTEX, FILL_FRAGMENT),
                                              (True, LINE_VERTEX, LINE_FRAGMENT)):
                 program = QOpenGLShaderProgram()
@@ -227,31 +335,61 @@ class GPUViewport(QOpenGLWidget):
     def cleanup(self):
         self.makeCurrent()
         self.clear_buffers()
+        if self.corners is not None:
+            self.corners.destroy()
+            self.corners = None
         for program in self.programs.values():
             program.removeAllShaders()
         self.programs.clear()
         self.doneCurrent()
 
+    def request_overview_update(self):
+        if not self.overview_update_pending:
+            self.overview_update_pending = True
+            QTimer.singleShot(0, self.finish_overview_update)
+
+    def finish_overview_update(self):
+        self.overview_work_used = False
+        self.overview_update_pending = False
+        self.update()
+
     def clear_buffers(self):
-        for buffer in self.buffers.values():
-            buffer.destroy()
+        self.pending_overview = None
         self.buffers.clear()
+        self.overviews.clear()
 
     def draw_mesh(self, mesh, key, painter, color, width, dashed):
-        if not mesh.count or self.error:
+        self.draw_meshes([(key, mesh)], painter, color, width, dashed)
+
+    def draw_meshes(self, entries, painter, color, width, dashed):
+        if self.error:
             return
         transform = painter.worldTransform()
-        logical_width, logical_height = self.width(), self.height()
         painter.beginNativePainting()
+        try:
+            for key, mesh in entries:
+                self._draw(mesh, key, transform, self.width(), self.height(),
+                           self.devicePixelRatioF(), color, width, dashed)
+        except Exception as error:
+            self.error = str(error)
+            self.failed.emit(self.error)
+        finally:
+            painter.endNativePainting()
+
+    def _draw(self, mesh, key, transform, logical_width, logical_height, dpr, color, width, dashed):
+        if not mesh.count:
+            return
         program = None
         buffer = None
+        transient = False
+        divisors = []
+        functions = self.context().extraFunctions()
         try:
-            functions = self.context().functions()
             functions.glDisable(0x0B71)  # depth test
             functions.glDisable(0x0B44)  # cull face
             functions.glDisable(0x0B90)  # stencil test
             functions.glEnable(0x0BE2)   # blend
-            functions.glBlendFunc(0x0302, 0x0303)
+            functions.glBlendFuncSeparate(0x0302, 0x0303, 1, 0x0303)
             program = self.programs[mesh.lines]
             if not program.bind():
                 raise RuntimeError('Could not bind preview shader')
@@ -261,11 +399,19 @@ class GPUViewport(QOpenGLWidget):
                 if not buffer.create() or not buffer.bind():
                     raise RuntimeError('Could not allocate preview vertex buffer')
                 buffer.setUsagePattern(QOpenGLBuffer.StaticDraw)
-                buffer.allocate(mesh.vertices, len(mesh.vertices))
-                if buffer.size() != len(mesh.vertices):
+                payload = mesh.vertices
+                if mesh.lines and not self.instanced:
+                    # Legacy OpenGL: expand only a bounded visible tile, rather
+                    # than retaining six copies of every endpoint on the CPU.
+                    endpoints = np.frombuffer(payload, dtype=np.float32).reshape(-1, 4)
+                    corners = np.tile([(0, -1), (1, -1), (1, 1), (0, -1), (1, 1), (0, 1)], (len(endpoints), 1))
+                    payload = np.column_stack((np.repeat(endpoints, 6, axis=0), corners)).astype(np.float32).tobytes()
+                buffer.allocate(payload, len(payload))
+                if buffer.size() != len(payload):
                     buffer.destroy()
                     raise RuntimeError('Insufficient GPU buffer memory')
-                self.buffers[key] = buffer
+                transient = not self.buffers.put(key, buffer, len(payload))
+                self.render_stats['uploads'] += 1
             buffer.bind()
             program.setUniformValue('scale', QVector2D(2*transform.m11()/logical_width,
                                                        -2*transform.m22()/logical_height))
@@ -274,28 +420,169 @@ class GPUViewport(QOpenGLWidget):
             rgba = QColor(color)
             program.setUniformValue('color', QVector4D(rgba.redF(), rgba.greenF(), rgba.blueF(), 1))
             if mesh.lines:
-                dpr = self.devicePixelRatioF()
                 program.setUniformValue('viewport', QVector2D(logical_width*dpr, logical_height*dpr))
                 program.setUniformValue(program.uniformLocation('radius'), float(width*dpr/2))
                 program.setUniformValue(program.uniformLocation('dashed'), int(dashed))
-                attributes = [('start', 0), ('end', 8), ('corner', 16)]
-                stride = 24
+                attributes = [('start', 0), ('end', 8)] if self.instanced else [('start', 0), ('end', 8), ('corner', 16)]
+                stride = 16 if self.instanced else 24
             else:
                 attributes, stride = [('position', 0)], 8
             for attribute, offset in attributes:
                 program.enableAttributeArray(attribute)
                 program.setAttributeBuffer(attribute, 0x1406, offset, 2, stride)
-            functions.glDrawArrays(0x0004, 0, mesh.count)  # triangles
+                if mesh.lines and self.instanced:
+                    location = program.attributeLocation(attribute)
+                    functions.glVertexAttribDivisor(location, 1)
+                    divisors.append(location)
+            if mesh.lines and self.instanced:
+                self.corners.bind()
+                program.enableAttributeArray('corner')
+                program.setAttributeBuffer('corner', 0x1406, 0, 2, 8)
+                functions.glDrawArraysInstanced(0x0004, 0, 6, mesh.count)
+                program.disableAttributeArray('corner')
+            else:
+                functions.glDrawArrays(0x0004, 0, mesh.count*6 if mesh.lines else mesh.count)
+            if mesh.lines:
+                self.render_stats['segments'] += mesh.count
             for attribute, _ in attributes:
                 program.disableAttributeArray(attribute)
-        except Exception as error:
-            self.error = str(error)
-            self.failed.emit(self.error)
         finally:
+            for location in divisors:
+                functions.glVertexAttribDivisor(location, 0)
             if buffer is not None:
                 buffer.release()
+                if transient:
+                    buffer.destroy()
             if program is not None:
                 program.release()
+
+    def overview(self, mesh, key, painter, color, width, scale):
+        """World-anchored raster tiles, built incrementally on the GL thread.
+
+        Each paint advances at most one tile by a bounded segment/time slice.
+        Completed tiles remain usable during panning; detailed zoom uses vectors.
+        """
+        if self.overview_error:
+            return False
+        dpr = self.devicePixelRatioF()
+        x0, y0, x1, y1 = mesh.bounds
+        if max(x1-x0, y1-y0)*scale > 8192:
+            self.pending_overview = None
+            return False
+        inverse, valid = painter.worldTransform().inverted()
+        if not valid:
+            return False
+        bucket = math.ceil(math.log(max(scale, 1e-12), 1.25))
+        raster_scale = 1.25**bucket
+        margin = (width*dpr/2+2)/raster_scale
+        bounds = QRectF(x0-margin, y0-margin, x1-x0+2*margin, y1-y0+2*margin)
+        visible = inverse.mapRect(QRectF(0, 0, self.width(), self.height())).intersected(bounds)
+        cells = overview_cells(visible, raster_scale)
+        # Avoid a redraw/eviction loop on unusually large multi-monitor views.
+        if len(cells)*260*260*4 > self.overviews.budget:
+            self.pending_overview = None
+            return False
+        base_key = key, bucket, color, width, dpr
+        missing = []
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        try:
+            for column, row, rect in cells:
+                cache_key = base_key, column, row
+                bitmap = self.overviews.get(cache_key)
+                if bitmap is None:
+                    missing.append((cache_key, rect))
+                else:
+                    self.render_stats['overview_hits'] += 1
+                    self.draw_overview_tile(painter, bitmap, rect, raster_scale)
+            if missing:
+                # Finish an in-progress visible tile first, otherwise prioritize
+                # the center. Moving away cancels obsolete work without a queue.
+                pending_key = self.pending_overview[0] if self.pending_overview else None
+                center = visible.center()
+                missing.sort(key=lambda cell: (cell[0] != pending_key,
+                             (cell[1].center().x()-center.x())**2 +
+                             (cell[1].center().y()-center.y())**2))
+                if not self.overview_work_used:
+                    self.overview_work_used = True
+                    cache_key, rect = missing[0]
+                    bitmap = self.build_overview_tile(mesh, key, cache_key, rect,
+                                                     raster_scale, margin, painter, color, width*dpr)
+                    if bitmap is not None:
+                        self.draw_overview_tile(painter, bitmap, rect, raster_scale)
+                self.request_overview_update()
+        finally:
+            painter.restore()
+        return not self.overview_error
+
+    @staticmethod
+    def draw_overview_tile(painter, bitmap, rect, raster_scale):
+        # Render a two-pixel gutter but clip composition to the exact cell.
+        # Filtering can sample across the edge without double-blending seams.
+        gutter = 2/raster_scale
+        painter.save()
+        painter.setClipRect(rect, Qt.ClipOperation.IntersectClip)
+        painter.drawImage(rect.adjusted(-gutter, -gutter, gutter, gutter), bitmap)
+        painter.restore()
+
+    def build_overview_tile(self, mesh, key, cache_key, rect, raster_scale,
+                            margin, painter, color, width):
+        painter.beginNativePainting()
+        try:
+            functions = self.context().extraFunctions()
+            if self.pending_overview is None or self.pending_overview[0] != cache_key:
+                self.pending_overview = None
+                fbo = QOpenGLFramebufferObject(260, 260)
+                if not fbo.isValid() or not fbo.bind():
+                    raise RuntimeError('Offscreen tile allocation unavailable')
+                functions.glDisable(0x0C11)  # Qt may have left a scissor enabled
+                functions.glClearColor(0, 0, 0, 0)
+                functions.glClear(0x4000)
+                entries = visible_tiles(mesh, rect, margin+2/raster_scale)
+                self.pending_overview = [cache_key, fbo, entries, 0]
+            pending = self.pending_overview
+            fbo, entries = pending[1:3]
+            fbo.bind()
+            functions.glDisable(0x0C11)
+            functions.glViewport(0, 0, 260, 260)
+            transform = QTransform(raster_scale, 0, 0, raster_scale,
+                                   2-rect.left()*raster_scale, 2-rect.top()*raster_scale)
+            deadline = time.perf_counter()+.006
+            segments = 0
+            while pending[3] < len(entries):
+                index, tile = entries[pending[3]]
+                if segments and segments+tile.count > 32768:
+                    break
+                self._draw(tile, (key, index), transform, 260, 260, 1, color, width, False)
+                pending[3] += 1
+                segments += tile.count
+                # Include actual GPU work in the budget, not just command submission.
+                functions.glFinish()
+                if segments >= 32768 or time.perf_counter() >= deadline:
+                    break
+            if pending[3] < len(entries):
+                return None
+            bitmap = fbo.toImage()
+            if bitmap.isNull():
+                raise RuntimeError('Offscreen tile readback unavailable')
+            if bitmap.format() == QImage.Format.Format_RGBA8888:
+                bitmap.reinterpretAsFormat(QImage.Format.Format_RGBA8888_Premultiplied)
+            elif bitmap.format() == QImage.Format.Format_ARGB32:
+                bitmap.reinterpretAsFormat(QImage.Format.Format_ARGB32_Premultiplied)
+            if not self.overviews.put(cache_key, bitmap, bitmap.sizeInBytes()):
+                raise RuntimeError('Preview tile exceeds image cache budget')
+            self.pending_overview = None
+            self.render_stats['overview_builds'] += 1
+            return bitmap
+        except Exception as error:
+            self.pending_overview = None
+            self.overview_error = str(error)
+            return None
+        finally:
+            functions = self.context().extraFunctions()
+            functions.glBindFramebuffer(0x8D40, self.defaultFramebufferObject())
+            functions.glViewport(0, 0, round(self.width()*self.devicePixelRatioF()),
+                                 round(self.height()*self.devicePixelRatioF()))
             painter.endNativePainting()
 
 
@@ -304,6 +591,7 @@ class GPUItem(QGraphicsItem):
         super().__init__()
         self.viewport, self.mesh, self.color = viewport, mesh, color
         self.width, self.dashed = width, dashed
+        self.overview_enabled = True
 
     def boundingRect(self):
         x0, y0, x1, y1 = self.mesh.bounds
@@ -314,4 +602,17 @@ class GPUItem(QGraphicsItem):
         scale = max(abs(transform.m11())+abs(transform.m21()),
                     abs(transform.m12())+abs(transform.m22()))
         mesh, level = select_line_detail(self.mesh, scale*self.viewport.devicePixelRatioF())
-        self.viewport.draw_mesh(mesh, (id(self), level), painter, self.color, self.width, self.dashed)
+        key = id(self), level
+        if mesh.tiles:
+            if self.overview_enabled and not self.dashed and self.viewport.overview(mesh, key, painter, self.color, self.width,
+                                                          scale*self.viewport.devicePixelRatioF()):
+                return
+            inverse, valid = transform.inverted()
+            if not valid:
+                return
+            visible = inverse.mapRect(QRectF(0, 0, self.viewport.width(), self.viewport.height()))
+            entries = [((key, index), tile) for index, tile in
+                       visible_tiles(mesh, visible, (self.width/2+2)/max(scale, 1e-12))]
+            self.viewport.draw_meshes(entries, painter, self.color, self.width, self.dashed)
+        else:
+            self.viewport.draw_mesh(mesh, key, painter, self.color, self.width, self.dashed)

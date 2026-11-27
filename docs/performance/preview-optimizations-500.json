@@ -1,0 +1,168 @@
+{
+  "job": {
+    "movements": 6108041,
+    "loops": 32829,
+    "issues": [
+      "An isolation burn footprint exceeds board bounds; increase the board margin or reduce contour count/offset.",
+      "laser burn footprint exceeds work area; increase margins or reduce pattern"
+    ],
+    "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+    "settings": {
+      "board_x": 4,
+      "board_y": 4,
+      "board_width": 200,
+      "board_height": 200,
+      "origin_x": 5,
+      "origin_y": 5,
+      "feed": 600,
+      "power": 200,
+      "contour_count": 500,
+      "contour_offset": 0.01,
+      "passes": 1,
+      "path_tolerance": 0.0005
+    }
+  },
+  "config": {
+    "machine": {
+      "controller": "grbl-1.1",
+      "width": 220,
+      "height": 220,
+      "max_power": 1000,
+      "laser_mode": "M4",
+      "max_travel_x": 220,
+      "max_travel_y": 220,
+      "laser_spot_x": 0.02,
+      "laser_spot_y": 0.01
+    },
+    "isolation": {
+      "board_x": 4,
+      "board_y": 4,
+      "board_width": 200,
+      "board_height": 200,
+      "origin_x": 5,
+      "origin_y": 5,
+      "feed": 600,
+      "power": 200,
+      "contour_count": 500,
+      "contour_offset": 0.01,
+      "path_tolerance": 0.0005,
+      "passes": 1
+    }
+  },
+  "cases": {
+    "baseline": {
+      "prepare_s": 65.8692927000011,
+      "frames": {
+        "0": {
+          "samples": 12,
+          "median_ms": 77.971400000024,
+          "p95_ms": 83.43590000004042,
+          "max_ms": 83.43590000004042,
+          "first_redraw_ms": 85.62349999920116,
+          "segments_drawn_during_samples": 0
+        },
+        "6": {
+          "samples": 12,
+          "median_ms": 23.23670000077982,
+          "p95_ms": 26.426100001117447,
+          "max_ms": 26.426100001117447,
+          "first_redraw_ms": 94.12689999953727,
+          "segments_drawn_during_samples": 0
+        },
+        "14": {
+          "samples": 12,
+          "median_ms": 33.04434999881778,
+          "p95_ms": 34.20249999908265,
+          "max_ms": 34.20249999908265,
+          "first_redraw_ms": 137.73099999889382,
+          "segments_drawn_during_samples": 0
+        },
+        "22": {
+          "samples": 12,
+          "median_ms": 58.25460000050953,
+          "p95_ms": 66.89039999764645,
+          "max_ms": 66.89039999764645,
+          "first_redraw_ms": 304.6609000011813,
+          "segments_drawn_during_samples": 0
+        }
+      },
+      "mesh_bytes": 1807021224,
+      "renderer": "Intel(R) UHD Graphics 730",
+      "instanced": false,
+      "viewport": [
+        1356,
+        969,
+        1.25
+      ]
+    },
+    "optimized": {
+      "prepare_s": 12.0670183000002,
+      "frames": {
+        "0": {
+          "samples": 12,
+          "median_ms": 16.769900003055227,
+          "p95_ms": 17.42030000241357,
+          "max_ms": 17.42030000241357,
+          "first_redraw_ms": 3.6785999982384965,
+          "segments_drawn_during_samples": 3000
+        },
+        "6": {
+          "samples": 12,
+          "median_ms": 16.702799997801776,
+          "p95_ms": 19.99920000162092,
+          "max_ms": 19.99920000162092,
+          "first_redraw_ms": 44.21510000247508,
+          "segments_drawn_during_samples": 3000
+        },
+        "14": {
+          "samples": 12,
+          "median_ms": 16.630399997666245,
+          "p95_ms": 17.290300002059666,
+          "max_ms": 17.290300002059666,
+          "first_redraw_ms": 14.657499999884749,
+          "segments_drawn_during_samples": 1213296
+        },
+        "22": {
+          "samples": 12,
+          "median_ms": 16.799100001662737,
+          "p95_ms": 17.440799998439616,
+          "max_ms": 17.440799998439616,
+          "first_redraw_ms": 14.562300002580741,
+          "segments_drawn_during_samples": 287784
+        }
+      },
+      "mesh_bytes": 98609096,
+      "renderer": "Intel(R) UHD Graphics 730",
+      "instanced": true,
+      "viewport": [
+        1356,
+        969,
+        1.25
+      ],
+      "gpu_cache_bytes": 98083848,
+      "overview_cache_bytes": 17318496,
+      "overview_error": "",
+      "stats": {
+        "segments": 8998561,
+        "uploads": 1027,
+        "overview_hits": 31,
+        "overview_builds": 2
+      }
+    }
+  },
+  "method": "Same saved paths, native OpenGL, glFinish included; 12 warm pan frames per zoom. Separate from external live-window event latency.",
+  "validation": {
+    "unit_tests_passed": 101,
+    "native_visual_checks_passed": true,
+    "cases": [
+      "overview orientation and gaps",
+      "intermediate cropped overview panning and resize",
+      "deep zoom vector culling",
+      "layer visibility",
+      "buffer eviction",
+      "legacy OpenGL rendering",
+      "job replacement",
+      "CPU fallback"
+    ]
+  }
+}

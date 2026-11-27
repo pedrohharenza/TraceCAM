@@ -20,6 +20,9 @@ def main():
     parser.add_argument('--source', type=Path, default=ROOT/'examples/gerber/EVSE_potencia.GTL')
     parser.add_argument('--output', type=Path, default=ROOT/'output/preview-display-profile')
     parser.add_argument('--runs', type=int, default=2)
+    parser.add_argument('--contours', type=int, default=5)
+    parser.add_argument('--path-tolerance', type=float, default=0.0005)
+    parser.add_argument('--path-only', action='store_true', help='stop after the isolation path preview appears')
     args = parser.parse_args()
     os.environ['QT_QPA_PLATFORM'] = 'windows'
     os.environ['TRACECAM_RENDERER'] = 'gpu'
@@ -32,6 +35,8 @@ def main():
     import tracecam.isolation as isolation
     from profile_rendering import memory
     config = json.loads((ROOT/'examples/isolation.json').read_text())
+    config['isolation']['contour_count'] = args.contours
+    config['isolation']['path_tolerance'] = args.path_tolerance
     # Fit the board outside measurement. Each measured window has an empty
     # application cache and imports the Gerber again through the real workflow.
     copper = gerber.load_copper(args.source, origin=(config['isolation']['origin_x'], config['isolation']['origin_y']))
@@ -47,6 +52,9 @@ def main():
                         'First-frame paint includes glFinish. '
                         'Application/GL startup and board fitting excluded. Empty application cache per run; '
                         'filesystem/driver caches may be warm. Exports deferred as in production.', runs=[])
+    if args.path_only:
+        report['notes'] = report['notes'].replace('then explicitly request the footprint.',
+                                                'without calculating the burn footprint.')
 
     for run in range(args.runs):
         row = dict(stages={}, milestones={}, paints={}, meshes=[], progress=[])
@@ -115,7 +123,7 @@ def main():
             result = original_prepare(*values, **kwargs)
             row['milestones']['paths_worker_ready_s'] = elapsed()
             row['worker_generation_s'] = result['generation_seconds']
-            row['worker_preview_s'] = result['preview_seconds']
+            row['worker_preview_s'] = result['preview_seconds'] - result['generation_seconds']
             row['issues'] = result['issues']
             row['summary'] = result['summary']
             return result
@@ -133,7 +141,7 @@ def main():
                 start = perf_counter()
                 result = function(value, **kwargs)
                 row['meshes'].append(dict(layer=local.names[id(value)], seconds=perf_counter()-start,
-                                         bytes=len(result.vertices)))
+                                         bytes=gpu.mesh_bytes(result)))
                 return result
             return measured
 
@@ -169,9 +177,10 @@ def main():
                 viewport.frameSwapped.connect(swapped)
                 started = perf_counter()
                 window.start_generation('isolation')
-                while 'full_displayed_s' not in row['milestones'] and not row.get('error'):
+                target_frame = 'paths_displayed_s' if args.path_only else 'full_displayed_s'
+                while target_frame not in row['milestones'] and not row.get('error'):
                     app.processEvents()
-                    if ('paths_displayed_s' in row['milestones'] and not window.busy
+                    if (not args.path_only and 'paths_displayed_s' in row['milestones'] and not window.busy
                             and 'footprint_requested_s' not in row['milestones']):
                         window.screen().grabWindow(window.winId()).save(str(args.output/f'run-{run+1}-paths.png'))
                         row['milestones']['footprint_requested_s'] = elapsed()
@@ -194,7 +203,8 @@ def main():
                 for move in snapshot.plan.job.moves:
                     digest.update(repr(move).encode())
                 for shape in (snapshot.plan.footprint, snapshot.plan.inaccessible):
-                    digest.update(shape.wkb)
+                    if shape is not None:
+                        digest.update(shape.wkb)
                 digest.update(repr((snapshot.plan.issues, snapshot.plan.geometry_issues)).encode())
                 row['completed_plan_sha256'] = digest.hexdigest()
                 # QWidget.grab can omit native OpenGL contents on Windows.
