@@ -1,0 +1,8 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "eager_generation_s": 15.82424699999956,
+  "deferred_generation_s": 13.14205529999981,
+  "deferred_footprint_s": 5.139293799999905,
+  "output_sha256": "e0f2b86defa6f9dfb22cdff08e977e1e5835df345680adcf3e0247d2c6d77d81",
+  "exact_outputs_match": true
+}

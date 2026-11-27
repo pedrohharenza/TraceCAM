@@ -1,0 +1,54 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "shapely": "2.2.0",
+  "offsets": [
+    {
+      "api": "scalar",
+      "workers": 1,
+      "wall_s": 8.539789200000087,
+      "output_sha256": "7839771ce88419bd07c800313fe72060acd0001a26349c72b203cd73745e3c61"
+    },
+    {
+      "api": "scalar",
+      "workers": 4,
+      "wall_s": 6.661880600000131,
+      "output_sha256": "7839771ce88419bd07c800313fe72060acd0001a26349c72b203cd73745e3c61"
+    },
+    {
+      "api": "ufunc",
+      "workers": 1,
+      "wall_s": 8.588266600000225,
+      "output_sha256": "7839771ce88419bd07c800313fe72060acd0001a26349c72b203cd73745e3c61"
+    },
+    {
+      "api": "ufunc",
+      "workers": 4,
+      "wall_s": 3.0021762000001218,
+      "output_sha256": "7839771ce88419bd07c800313fe72060acd0001a26349c72b203cd73745e3c61"
+    },
+    {
+      "api": "ufunc",
+      "workers": 4,
+      "wall_s": 3.1399617000001854,
+      "output_sha256": "7839771ce88419bd07c800313fe72060acd0001a26349c72b203cd73745e3c61"
+    },
+    {
+      "api": "scalar",
+      "workers": 4,
+      "wall_s": 6.8862763000001905,
+      "output_sha256": "7839771ce88419bd07c800313fe72060acd0001a26349c72b203cd73745e3c61"
+    }
+  ],
+  "generation": [
+    {
+      "api": "ufunc",
+      "wall_s": 21.80513370000017,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5"
+    },
+    {
+      "api": "ufunc",
+      "wall_s": 21.64261209999995,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5"
+    }
+  ]
+}

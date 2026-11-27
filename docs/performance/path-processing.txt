@@ -1,0 +1,38 @@
+Batch path processing and validation, EVSE potencia, 2026-11-27
+
+Two normal wall-time runs before and two after, without cProfile or concurrent
+tests/benchmarks. Same five-contour example settings, board fitted with a 1 mm
+margin. Import, preview and hashing are outside the generation timer.
+
+Mean stage time (seconds):
+                                    Before       After
+Path construction/clearance checks     4.23        3.83
+Validation and return                 2.39        0.05
+Complete isolation generation        17.73       14.62
+
+Complete generation is about 18% faster in this comparison. Path construction
+includes geometry clearance checks and movement object creation, which still
+run per path/movement as appropriate; it is not just coordinate rounding.
+
+Coordinates are extracted in bulk, rounded with Python round (not NumPy's
+different decimal-rounding algorithm), and filtered for consecutive duplicates
+with arrays. LineString construction consumes the resulting array; movement
+objects continue to hold native Python numbers.
+
+The fresh-generation validator uses the exact rounded paths that constructed
+the job. All vertices participate in exposed segments, each path starts with a
+Travel, and feed/power are uniform. It checks finite coordinates, workspace and
+travel bounds, ellipse margins, within-path collapsed segments and feed/power
+export limits. Shared settings are checked once; repeated passes need not
+repeat identical geometric checks. Any rejected batch falls back to the
+original validator for the original first-error message. Public jobs, cached
+edits and exports retain the general movement validator.
+
+All four complete output hashes match exactly, including paths, movement
+fields, footprint geometry, inaccessible geometry and diagnostics. Each run
+produces 3,335 loops and 705,577 movements. All 87 regression tests pass,
+including halfway-rounding cases, signed zero, duplicate removal, repeated
+passes, shared endpoints, invalid feed/power and bound-error precedence.
+
+Raw measurements: path-processing-before.json and path-processing-after.json.
+Reproduce: .\.venv\Scripts\python tools/profile_path_processing.py --output output/path-processing.json

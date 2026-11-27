@@ -20,6 +20,188 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class IsolationTests(unittest.TestCase):
+    def test_deferred_footprint_preserves_checks_and_can_be_completed(self):
+        from unittest.mock import patch
+        from tracecam import isolation
+        for geometry in (box(5, 5, 10, 10),
+                         box(5, 5, 10, 10).union(box(10.01, 5, 15, 10))):
+            copper = Copper(geometry, geometry.bounds, (0, 0), 1, 'fixture')
+            eager = generate_isolation(copper, self.machine, self.settings)
+            with patch.object(isolation, '_burn_footprint', wraps=isolation._burn_footprint) as burn:
+                deferred = generate_isolation(copper, self.machine, self.settings, include_footprint=False)
+                burn.assert_not_called()
+                self.assertIsNone(deferred.footprint)
+                self.assertEqual(deferred.job, eager.job)
+                self.assertEqual(deferred.issues, eager.issues)
+                self.assertEqual(deferred.geometry_issues, eager.geometry_issues)
+                self.assertEqual(deferred.inaccessible.wkb, eager.inaccessible.wkb)
+                full = isolation.with_burn_footprint(deferred)
+                self.assertEqual(full.footprint.wkb, eager.footprint.wkb)
+                self.assertEqual(full.job, deferred.job)
+                self.assertIsNone(deferred.footprint)
+                self.assertIs(isolation.with_burn_footprint(full), full)
+                self.assertEqual(burn.call_count, 1)
+
+    def test_bulk_coordinates_preserve_python_rounding_and_signed_zero(self):
+        import numpy as np
+        from shapely.geometry import LineString
+        from tracecam.isolation import _rounded_ring_coordinates
+        ties = [0.00005, 1.23445, 16.00005, -0.00005, -1.23445]
+        values = [value for tie in ties for value in
+                  (math.nextafter(tie, -math.inf), tie, math.nextafter(tie, math.inf))]
+        pairs = [(-0.0, 0.0), (0.0, -0.0)] + [(value, -value) for value in values]
+        pairs += pairs[-1:] + pairs[:1]
+        ring = LineString(pairs)
+        expected = []
+        for x, y in ring.coords:
+            point = (round(x, 4), round(y, 4))
+            if not expected or point != expected[-1]:
+                expected.append(point)
+        actual = _rounded_ring_coordinates(ring)
+        self.assertEqual(actual.tobytes(), np.asarray(expected, dtype=float).tobytes())
+
+    def test_batch_generated_validation_matches_general_validator(self):
+        from shapely.geometry import LineString
+        from tracecam.core import MotionJob, validate_moves
+        from tracecam.isolation import _validate_generated_paths
+        good = [(5., 5.), (6., 5.), (6., 6.), (5., 5.)]
+        cases = [(good, 600, 200), (good, .00001, 200), (good, 600, .00001),
+                 (good, 600, 1000.00001), (good, math.inf, 200),
+                 (good, 600, math.nan), (good, True, 200),
+                 ([(0., 5.), *good], 600, 200),
+                 ([(-.0001, 5.), *good], .00001, 200),
+                 ([(50.0001, 5.), *good], 600, 200),
+                 ([good[0], good[0], *good[1:]], 600, 200)]
+        for coords, feed, power in cases:
+            with self.subTest(coords=coords, feed=feed, power=power):
+                # Include adjoining path endpoints and repeated passes: neither
+                # introduces a zero-length exposure across laser-off travels.
+                paths = [LineString(coords), LineString(good)]
+                moves = []
+                for points in (coords, good):
+                    for _ in range(3):
+                        moves.append(Travel(*points[0]))
+                        moves.extend(Expose(x, y, feed, power) for x, y in points[1:])
+                job = MotionJob(self.machine, tuple(moves), 3)
+                def outcome(function):
+                    try:
+                        function()
+                    except ValueError as error:
+                        return str(error)
+                self.assertEqual(outcome(lambda: validate_moves(job)),
+                                 outcome(lambda: _validate_generated_paths(job, paths, feed, power)))
+
+    def test_spatial_groups_keep_every_path_whole_and_deterministic(self):
+        from tracecam.isolation import _path_groups
+        paths = [Point(x, y).buffer(1, quad_segs=16+x).exterior
+                 for x in range(6) for y in range(3)]
+        paths.append(box(-20, -20, 20, 20).exterior)
+        original = [p.wkb for p in paths]
+        groups = _path_groups(paths, 4)
+        self.assertEqual(len(groups), 4)
+        self.assertTrue(all(groups))
+        self.assertCountEqual([id(p) for group in groups for p in group], [id(p) for p in paths])
+        self.assertEqual([[p.wkb for p in group] for group in groups],
+                         [[p.wkb for p in group] for group in _path_groups(paths, 4)])
+        self.assertEqual([p.wkb for p in paths], original)
+
+    def test_grouped_footprint_matches_single_buffer_across_boundaries(self):
+        from shapely.geometry import LineString
+        from tracecam.isolation import _burn_footprint
+        paths = [box(-10, -10, 10, 10).exterior,
+                 box(-9, -9, 9, 9).exterior,
+                 LineString([(-20, 0), (20, 0)]),
+                 LineString([(0, -20), (0, 20)]),
+                 Point(40, 40).buffer(4, quad_segs=64).exterior,
+                 Point(40, 40).buffer(4.1, quad_segs=64).exterior]
+        original = [p.wkb for p in paths]
+        baseline = _burn_footprint(paths, .02, .01, workers=1)
+        for workers in (2, 4):
+            actual = _burn_footprint(paths, .02, .01, workers=workers)
+            self.assertTrue(actual.is_valid)
+            self.assertLess(actual.symmetric_difference(baseline).area, 1e-10)
+            self.assertLess(actual.boundary.hausdorff_distance(baseline.boundary), 1e-10)
+            self.assertFalse(actual.covers(Point(.1, .05)))
+        self.assertEqual([p.wkb for p in paths], original)
+
+    def test_parallel_final_geometry_matches_serial_output(self):
+        from functools import partial
+        from unittest.mock import patch
+        from tracecam.isolation import _finish_geometry
+        for geometry in (box(5, 5, 10, 10),
+                         box(5, 5, 15, 15).difference(box(8, 8, 12, 12)),
+                         box(5, 5, 10, 10).union(box(10.01, 5, 15, 10))):
+            with patch('tracecam.isolation._finish_geometry', partial(_finish_geometry, parallel=False)):
+                serial = self.plan(geometry, contour_count=3)
+            parallel = self.plan(geometry, contour_count=3)
+            self.assertEqual(parallel.job, serial.job)
+            self.assertEqual([p.wkb for p in parallel.paths], [p.wkb for p in serial.paths])
+            self.assertEqual(parallel.footprint.wkb, serial.footprint.wkb)
+            self.assertEqual(parallel.inaccessible.wkb, serial.inaccessible.wkb)
+            self.assertEqual(parallel.issues, serial.issues)
+            self.assertEqual(parallel.geometry_issues, serial.geometry_issues)
+
+    def test_final_geometry_overlaps_and_keeps_callbacks_on_caller(self):
+        import threading
+        from unittest.mock import patch
+        from tracecam.isolation import _finish_geometry
+        started, checked, finished = threading.Event(), threading.Event(), threading.Event()
+        caller = threading.get_ident()
+        shape = box(0, 0, 1, 1)
+        callbacks = []
+        def burn(*args):
+            started.set()
+            if not checked.wait(5):
+                raise AssertionError('Copper checks did not overlap burn calculation')
+            finished.set()
+            return shape
+        def inaccessible(*args):
+            try:
+                self.assertTrue(started.wait(5))
+                self.assertFalse(finished.is_set())
+                return shape, True
+            finally:
+                checked.set()
+        with patch('tracecam.isolation._burn_footprint', burn), \
+                patch('tracecam.isolation._inaccessible_copper', inaccessible):
+            result = _finish_geometry([], [], shape, shape, 1, 1, 1,
+                                      lambda *args: callbacks.append(threading.get_ident()))
+        self.assertEqual(result, (shape, True, shape))
+        self.assertTrue(finished.is_set())
+        self.assertEqual(callbacks, [caller])
+
+    def test_final_geometry_propagates_failures_from_either_calculation(self):
+        from unittest.mock import patch
+        from tracecam.isolation import _finish_geometry
+        shape = box(0, 0, 1, 1)
+        for failure in ('_burn_footprint', '_inaccessible_copper'):
+            with self.subTest(failure=failure), \
+                    patch('tracecam.isolation._burn_footprint', return_value=shape), \
+                    patch('tracecam.isolation._inaccessible_copper', return_value=(shape, False)), \
+                    patch('tracecam.isolation.' + failure, side_effect=ValueError('geometry failed')):
+                with self.assertRaisesRegex(ValueError, 'geometry failed'):
+                    _finish_geometry([], [], shape, shape, 1, 1, 1, lambda *args: None)
+
+    def test_parallel_contours_match_serial_order_and_geometry(self):
+        from tracecam.isolation import _contours
+        geometry = Point(10, 10).buffer(3, quad_segs=128).difference(
+            Point(10, 10).buffer(1, quad_segs=128)).union(box(14, 10, 15, 11))
+        original = geometry.wkb
+        for count in (1, 2, 5, 9):
+            expected = [g.wkb for g in _contours(geometry, count, .01, workers=1)]
+            for workers in (2, 4):
+                with self.subTest(count=count, workers=workers):
+                    self.assertEqual([g.wkb for g in _contours(geometry, count, .01,
+                                                             workers=workers)], expected)
+        self.assertEqual(geometry.wkb, original)
+
+    def test_parallel_contour_errors_reach_caller(self):
+        from unittest.mock import patch
+        from tracecam.isolation import _contours
+        with patch('tracecam.isolation._offset_contour', side_effect=ValueError('offset failed')):
+            with self.assertRaisesRegex(ValueError, 'offset failed'):
+                list(_contours(box(0, 0, 1, 1), 5, .01, workers=4))
+
     def test_indexed_clearance_matches_whole_copper_including_containment(self):
         from shapely import STRtree
         from shapely.geometry import LineString
@@ -44,6 +226,7 @@ class IsolationTests(unittest.TestCase):
             first = geometry.buffer(.02, quad_segs=RESOLUTION)
             original = first.wkb
             actual = list(_contours(first, 5, .01))
+            source = first.simplify(CONTOUR_TOLERANCE/5, preserve_topology=True)
             for lane, contour in enumerate(actual):
                 raw = first if lane == 0 else first.buffer(lane*.01, quad_segs=RESOLUTION)
                 baseline = raw.simplify(CONTOUR_TOLERANCE, preserve_topology=True).normalize()
@@ -55,6 +238,10 @@ class IsolationTests(unittest.TestCase):
                                      CONTOUR_TOLERANCE+1e-9)
                 if lane == 0:
                     self.assertEqual(contour.wkb, baseline.wkb)
+                else:
+                    scalar = source.buffer(lane*.01, quad_segs=RESOLUTION).simplify(
+                        CONTOUR_TOLERANCE*4/5, preserve_topology=True).normalize()
+                    self.assertEqual(contour.wkb, scalar.wkb)
             self.assertEqual(first.wkb, original)
 
     def setUp(self):
@@ -89,12 +276,13 @@ class IsolationTests(unittest.TestCase):
         connected = unary_union([box(5, 5, 8, 8), box(7, 6, 12, 7)])
         self.assertEqual(len(self.plan(connected).paths), 1)
 
-    def test_narrow_gap_and_vanishing_hole_block_export(self):
+    def test_narrow_gap_and_vanishing_hole_warn_without_blocking_export(self):
         for shape in (unary_union([box(5, 5, 6, 8), box(6.08, 5, 7, 8)]),
                       box(5, 5, 10, 10).difference(box(7, 7, 7.05, 7.05))):
             with self.subTest(shape=shape):
                 plan = self.plan(shape)
-                self.assertTrue(plan.issues)
+                self.assertFalse(plan.issues)
+                self.assertTrue(plan.warnings)
                 self.assertGreater(plan.inaccessible.length, 0)
                 self.assertEqual(plan.footprint.intersection(shape).area, 0)
 
@@ -187,18 +375,20 @@ class IsolationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 export_isolation(source, config, output)
 
-    def test_reference_diagnostics_have_no_gcode(self):
+    def test_reference_warnings_preserve_diagnostics_and_allow_gcode(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'blocked'
             config = Path(directory) / 'config.json'
             config.write_text(json.dumps({'machine': asdict(self.machine), 'isolation': asdict(self.settings)}))
             result = main(['isolate', '--input', str(ROOT / 'examples/gerber/PCB_Project-Top Layer.gbr'),
                            '--config', str(config), '--output', str(output)])
-            self.assertEqual(result, 2)
-            self.assertFalse((output / 'isolation.gcode').exists())
+            self.assertEqual(result, 0)
+            self.assertTrue((output / 'isolation.gcode').exists())
             self.assertTrue((output / 'isolation.svg').exists())
             report = json.loads((output / 'report.json').read_text())
-            self.assertFalse(report['gcode_exported'])
+            self.assertTrue(report['gcode_exported'])
+            self.assertFalse(report['issues'])
+            self.assertTrue(report['warnings'])
             self.assertGreater(report['inaccessible_boundary_mm'], 0)
 
 

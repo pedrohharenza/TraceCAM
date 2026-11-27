@@ -1,0 +1,377 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "config": {
+    "machine": {
+      "controller": "grbl-1.1",
+      "width": 220,
+      "height": 220,
+      "max_power": 1000,
+      "laser_mode": "M4",
+      "max_travel_x": 220,
+      "max_travel_y": 220,
+      "laser_spot_x": 0.02,
+      "laser_spot_y": 0.01
+    },
+    "isolation": {
+      "board_x": 4.0,
+      "board_y": 4.0,
+      "board_width": 181.0,
+      "board_height": 166.0,
+      "origin_x": 5,
+      "origin_y": 5,
+      "feed": 600,
+      "power": 200,
+      "contour_count": 5,
+      "contour_offset": 0.01,
+      "passes": 1
+    }
+  },
+  "python": "3.12.10",
+  "qt": "6.12.0",
+  "shapely": "2.2.0",
+  "notes": "Start generation to Qt frameSwapped; first-frame paint includes glFinish. Application/GL startup and board fitting excluded. Empty application cache per run; filesystem/driver caches may be warm. Exports deferred as in production.",
+  "runs": [
+    {
+      "stages": {
+        "import_s": [
+          2.0814140000002226
+        ],
+        "isolation_s": [
+          19.83078499999965
+        ],
+        "painter_paths_s": [
+          0.000125699999898643,
+          0.02511850000018967,
+          0.000493800000185729,
+          0.3765870000001996
+        ],
+        "motion_paths_s": [
+          0.5755070999998679
+        ],
+        "paths_scene_setup_s": [
+          0.01643160000003263
+        ],
+        "full_scene_setup_s": [
+          0.00046400000019275467
+        ]
+      },
+      "milestones": {
+        "paths_worker_ready_s": 29.160941500000263,
+        "paths_received_s": 29.198058700000274,
+        "paths_displayed_s": 29.228170800000044,
+        "full_worker_ready_s": 44.77055270000028,
+        "full_received_s": 44.77796750000016,
+        "full_displayed_s": 44.793422499999906
+      },
+      "paints": {
+        "paths": {
+          "paint_and_gpu_finish_s": 0.008598800000072515,
+          "completed_s": 29.224779300000137
+        },
+        "full": {
+          "paint_and_gpu_finish_s": 0.00719790000039211,
+          "completed_s": 44.78764490000003
+        }
+      },
+      "meshes": [
+        {
+          "layer": "Board",
+          "seconds": 0.0001526999999441614,
+          "bytes": 576
+        },
+        {
+          "layer": "Copper",
+          "seconds": 0.1993557000000692,
+          "bytes": 876456
+        },
+        {
+          "layer": "Problems",
+          "seconds": 0.0005679000000782253,
+          "bytes": 29376
+        },
+        {
+          "layer": "Exposure",
+          "seconds": 6.4284161000000495,
+          "bytes": 101122848
+        },
+        {
+          "layer": "Travel",
+          "seconds": 0.010465299999850686,
+          "bytes": 480096
+        },
+        {
+          "layer": "Burn footprint",
+          "seconds": 15.232814599999983,
+          "bytes": 3458496
+        }
+      ],
+      "progress": [
+        {
+          "value": 0,
+          "stage": "Starting isolation",
+          "elapsed_s": 0.005234000000200467
+        },
+        {
+          "value": 5,
+          "stage": "Reading copper artwork",
+          "elapsed_s": 0.006592400000045018
+        },
+        {
+          "value": 10,
+          "stage": "Calculating laser clearance",
+          "elapsed_s": 2.089237900000171
+        },
+        {
+          "value": 20,
+          "stage": "Generating contour 1 of 5",
+          "elapsed_s": 3.484972799999923
+        },
+        {
+          "value": 28,
+          "stage": "Generating contour 2 of 5",
+          "elapsed_s": 7.468640999999934
+        },
+        {
+          "value": 36,
+          "stage": "Generating contour 3 of 5",
+          "elapsed_s": 8.413972400000148
+        },
+        {
+          "value": 44,
+          "stage": "Generating contour 4 of 5",
+          "elapsed_s": 9.190092199999981
+        },
+        {
+          "value": 52,
+          "stage": "Generating contour 5 of 5",
+          "elapsed_s": 10.033571400000255
+        },
+        {
+          "value": 60,
+          "stage": "Checking inaccessible copper and calculating burn area",
+          "elapsed_s": 10.847595499999898
+        },
+        {
+          "value": 70,
+          "stage": "Finishing burn area",
+          "elapsed_s": 14.022841100000278
+        },
+        {
+          "value": 75,
+          "stage": "Validating isolation paths",
+          "elapsed_s": 19.35323120000021
+        },
+        {
+          "value": 80,
+          "stage": "Preparing isolation path preview",
+          "elapsed_s": 21.920034600000236
+        },
+        {
+          "value": 90,
+          "stage": "Preparing orange burn area",
+          "elapsed_s": 29.16098550000015
+        },
+        {
+          "value": 100,
+          "stage": "Isolation preview ready",
+          "elapsed_s": 44.77049420000003
+        }
+      ],
+      "renderer": "Intel(R) UHD Graphics 730",
+      "viewport": [
+        884,
+        456
+      ],
+      "dpr": 1.25,
+      "visible_layers": [
+        "Board",
+        "Copper",
+        "Outlines",
+        "Burn footprint",
+        "Exposure",
+        "Problems"
+      ],
+      "worker_generation_s": 21.914804600000025,
+      "worker_preview_s": 44.76526419999982,
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ],
+      "summary": "5 contour levels \u2022 3335 loops \u2022 705,577 movements",
+      "memory": {
+        "working_set_mb": 706.703125,
+        "peak_working_set_mb": 1925.3984375
+      }
+    },
+    {
+      "stages": {
+        "import_s": [
+          2.1104003999998895
+        ],
+        "isolation_s": [
+          20.51013630000034
+        ],
+        "painter_paths_s": [
+          0.00016670000013618846,
+          0.023215999999592896,
+          0.0005236000001787033,
+          0.3784123999998883
+        ],
+        "motion_paths_s": [
+          0.544043800000054
+        ],
+        "paths_scene_setup_s": [
+          0.0007761000001664797
+        ],
+        "full_scene_setup_s": [
+          0.0004783999997926003
+        ]
+      },
+      "milestones": {
+        "paths_worker_ready_s": 29.857787900000403,
+        "paths_received_s": 29.87541790000023,
+        "paths_displayed_s": 29.95038020000038,
+        "full_worker_ready_s": 46.021718899999996,
+        "full_received_s": 46.030034100000194,
+        "full_displayed_s": 46.04327950000015
+      },
+      "paints": {
+        "paths": {
+          "paint_and_gpu_finish_s": 0.054184799999802635,
+          "completed_s": 29.947075900000073
+        },
+        "full": {
+          "paint_and_gpu_finish_s": 0.006056400000034046,
+          "completed_s": 46.03840650000029
+        }
+      },
+      "meshes": [
+        {
+          "layer": "Board",
+          "seconds": 0.0001081000000340282,
+          "bytes": 576
+        },
+        {
+          "layer": "Copper",
+          "seconds": 0.20122410000021773,
+          "bytes": 876456
+        },
+        {
+          "layer": "Problems",
+          "seconds": 0.000615600000401173,
+          "bytes": 29376
+        },
+        {
+          "layer": "Exposure",
+          "seconds": 6.451008100000308,
+          "bytes": 101122848
+        },
+        {
+          "layer": "Travel",
+          "seconds": 0.010944699999981822,
+          "bytes": 480096
+        },
+        {
+          "layer": "Burn footprint",
+          "seconds": 15.785282699999698,
+          "bytes": 3458496
+        }
+      ],
+      "progress": [
+        {
+          "value": 0,
+          "stage": "Starting isolation",
+          "elapsed_s": 0.0028183000003991765
+        },
+        {
+          "value": 5,
+          "stage": "Reading copper artwork",
+          "elapsed_s": 0.004547500000171567
+        },
+        {
+          "value": 10,
+          "stage": "Calculating laser clearance",
+          "elapsed_s": 2.1149993000003633
+        },
+        {
+          "value": 20,
+          "stage": "Generating contour 1 of 5",
+          "elapsed_s": 3.5838732000001983
+        },
+        {
+          "value": 28,
+          "stage": "Generating contour 2 of 5",
+          "elapsed_s": 7.7472922000001745
+        },
+        {
+          "value": 36,
+          "stage": "Generating contour 3 of 5",
+          "elapsed_s": 8.888207299999976
+        },
+        {
+          "value": 44,
+          "stage": "Generating contour 4 of 5",
+          "elapsed_s": 9.632342900000367
+        },
+        {
+          "value": 52,
+          "stage": "Generating contour 5 of 5",
+          "elapsed_s": 10.479244999999992
+        },
+        {
+          "value": 60,
+          "stage": "Checking inaccessible copper and calculating burn area",
+          "elapsed_s": 11.360057700000198
+        },
+        {
+          "value": 70,
+          "stage": "Finishing burn area",
+          "elapsed_s": 14.555091200000334
+        },
+        {
+          "value": 75,
+          "stage": "Validating isolation paths",
+          "elapsed_s": 20.061641600000257
+        },
+        {
+          "value": 80,
+          "stage": "Preparing isolation path preview",
+          "elapsed_s": 22.625145299999986
+        },
+        {
+          "value": 90,
+          "stage": "Preparing orange burn area",
+          "elapsed_s": 29.857821800000238
+        },
+        {
+          "value": 100,
+          "stage": "Isolation preview ready",
+          "elapsed_s": 46.02163500000006
+        }
+      ],
+      "renderer": "Intel(R) UHD Graphics 730",
+      "viewport": [
+        884,
+        456
+      ],
+      "dpr": 1.25,
+      "visible_layers": [
+        "Board",
+        "Copper",
+        "Outlines",
+        "Burn footprint",
+        "Exposure",
+        "Problems"
+      ],
+      "worker_generation_s": 22.622326200000316,
+      "worker_preview_s": 46.01881649999996,
+      "issues": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork."
+      ],
+      "summary": "5 contour levels \u2022 3335 loops \u2022 705,577 movements",
+      "memory": {
+        "working_set_mb": 1181.75,
+        "peak_working_set_mb": 2369.9921875
+      }
+    }
+  ]
+}

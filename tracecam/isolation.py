@@ -1,12 +1,16 @@
 """Outline isolation using an axis-aligned elliptical laser footprint."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import math
+import os
+import numpy as np
 
 from shapely.affinity import scale
 from shapely.geometry import LineString, box
 from shapely.ops import unary_union
-from shapely import STRtree, distance
+from shapely import STRtree, distance, simplify, get_num_coordinates, get_coordinates
 
 from .core import Expose, MotionJob, Travel, number, validate_moves
 from .gerber import TOLERANCE
@@ -15,16 +19,37 @@ RESOLUTION = 64
 CONTOUR_TOLERANCE = 0.000025
 
 
-def _contours(first_world, count, offset):
-    """Share a simplified offset source without increasing the error budget."""
+def _offset_contour(source, lane, offset):
+    # The ufunc API scales better across workers than Shapely 2.2's scalar
+    # geometry method; retain the same tolerance and topology preservation.
+    return simplify(source.buffer(lane*offset, quad_segs=RESOLUTION),
+        CONTOUR_TOLERANCE*4/5, preserve_topology=True).normalize()
+
+
+def _contours(first_world, count, offset, *, workers=None):
+    """Calculate independent offsets concurrently, yielding in lane order."""
     yield first_world.simplify(CONTOUR_TOLERANCE, preserve_topology=True).normalize()
     if count > 1:
         # Split the existing allowance between source and final simplification.
         # Always offset this same source, never accumulate error lane by lane.
         source = first_world.simplify(CONTOUR_TOLERANCE/5, preserve_topology=True)
-        for lane in range(1, count):
-            yield source.buffer(lane*offset, quad_segs=RESOLUTION).simplify(
-                CONTOUR_TOLERANCE*4/5, preserve_topology=True).normalize()
+        workers = min(count-1, max(1, workers if workers is not None else min(4, os.cpu_count() or 1)))
+        if workers == 1:
+            for lane in range(1, count):
+                yield _offset_contour(source, lane, offset)
+            return
+        # Shapely releases the GIL in these geometry operations. Share only
+        # immutable geometry, and cap pending results for large contour counts.
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='contour') as pool:
+            lanes = iter(range(1, count))
+            pending = deque(pool.submit(_offset_contour, source, next(lanes), offset)
+                            for _ in range(workers))
+            while pending:
+                contour = pending.popleft().result()
+                lane = next(lanes, None)
+                if lane is not None:
+                    pending.append(pool.submit(_offset_contour, source, lane, offset))
+                yield contour
 
 
 @dataclass(frozen=True)
@@ -65,6 +90,7 @@ class Plan:
     issues: tuple
     contour_count: int
     geometry_issues: tuple = ()
+    warnings: tuple = ()
 
 
 def polygons(geometry):
@@ -78,7 +104,134 @@ def _clearance_violation(line, copper_index, clearance):
                 (distance(line, copper_index.geometries.take(candidates)) < clearance).any())
 
 
-def generate_isolation(copper, machine, settings, on_progress=None):
+def _rounded_ring_coordinates(ring):
+    # Keep Python's exact decimal rounding semantics (np.round differs at ties).
+    # Bulk extraction and filtering avoid per-point Shapely access and deduping.
+    coordinates = np.asarray([(round(x, 4), round(y, 4))
+                              for x, y in get_coordinates(ring).tolist()], dtype=float).reshape(-1, 2)
+    keep = np.ones(len(coordinates), dtype=bool)
+    keep[1:] = np.any(coordinates[1:] != coordinates[:-1], axis=1)
+    return coordinates[keep]
+
+
+def _validate_generated_paths(job, paths, feed, power):
+    """Batch-check the rounded paths used to construct this uniform-process job.
+
+    Only for generate_isolation: every path starts with Travel and then exposes
+    all its remaining vertices, with the same feed/power on every pass. Public
+    jobs, cached edits and exports continue through the general validator.
+    """
+    try:
+        number('feed', feed, positive=True)
+        number('power', power, positive=True)
+    except ValueError:
+        validate_moves(job)
+        return
+    coordinates, path_indices = get_coordinates(paths, return_index=True)
+    machine = job.machine
+    valid = bool(len(coordinates) and np.isfinite(coordinates).all())
+    if valid:
+        lower = coordinates.min(axis=0).tolist()
+        upper = coordinates.max(axis=0).tolist()
+        for axis, limit, travel, diameter in (
+                (0, machine.width, machine.max_travel_x, machine.laser_spot_x),
+                (1, machine.height, machine.max_travel_y, machine.laser_spot_y)):
+            # Every vertex participates in an exposed segment. Check the same
+            # endpoint arithmetic as validate_moves, including travel limits.
+            valid &= (lower[axis] >= 0 and upper[axis] <= limit and upper[axis] <= travel
+                      and lower[axis]-diameter/2 >= 0 and upper[axis]+diameter/2 <= limit)
+        collapsed = ((path_indices[1:] == path_indices[:-1]) &
+                     np.all(coordinates[1:] == coordinates[:-1], axis=1))
+        valid &= not bool(collapsed.any())
+    valid &= (round(feed, 4) > 0 and round(power, 4) > 0 and
+              power <= machine.max_power and round(power, 4) <= machine.max_power)
+    if not valid:
+        # Preserve the original first-failure ordering and diagnostic wording.
+        validate_moves(job)
+
+
+def _inaccessible_copper(first_paths, normalized, first_expansion, guard, rx, ry):
+    # Detect hidden gaps and vanished holes, allowing ordinary corner fillets.
+    reachable = unary_union(first_paths).buffer(math.sqrt(2) * (1 + guard) + guard,
+                                               quad_segs=RESOLUTION)
+    missing = normalized.boundary.difference(reachable)
+    inaccessible = scale(missing, xfact=rx, yfact=ry, origin=(0, 0))
+    original_polygons = list(polygons(normalized))
+    expanded_polygons = list(polygons(first_expansion))
+    topology_changed = (len(expanded_polygons) < len(original_polygons) or
+                        sum(len(p.interiors) for p in expanded_polygons) <
+                        sum(len(p.interiors) for p in original_polygons))
+    return inaccessible, topology_changed
+
+
+def _path_groups(paths, count):
+    """Partition whole paths spatially, balancing coordinate counts."""
+    records = []
+    for path in paths:
+        x0, y0, x1, y1 = path.bounds
+        records.append(((x0+x1)/2, (y0+y1)/2, int(get_num_coordinates(path)), path))
+
+    def split(items, groups):
+        if groups == 1:
+            return [[item[3] for item in items]]
+        axis = max(range(2), key=lambda a: max(item[a] for item in items)-min(item[a] for item in items))
+        items.sort(key=lambda item: item[axis])
+        left_groups = groups//2
+        target = sum(item[2] for item in items)*left_groups/groups
+        accumulated, middle = 0, 0
+        while middle < len(items) and accumulated < target:
+            accumulated += items[middle][2]
+            middle += 1
+        middle = max(left_groups, min(middle, len(items)-(groups-left_groups)))
+        return split(items[:middle], left_groups) + split(items[middle:], groups-left_groups)
+
+    return split(records, min(count, len(records))) if records else []
+
+
+def _buffer_paths(paths):
+    return unary_union(paths).buffer(1, quad_segs=RESOLUTION)
+
+
+def _burn_footprint(normalized_paths, rx, ry, *, workers=None):
+    if workers is None:
+        # Small jobs cannot amortize partitioning, worker startup and merging.
+        workers = min(4, os.cpu_count() or 1) if sum(
+            int(get_num_coordinates(path)) for path in normalized_paths) >= 20000 else 1
+    workers = min(max(1, workers), max(1, len(normalized_paths)))
+    if workers == 1:
+        footprint = _buffer_paths(normalized_paths)
+    else:
+        groups = _path_groups(normalized_paths, workers)
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='footprint-group') as pool:
+            footprint = unary_union(list(pool.map(_buffer_paths, groups)))
+    return scale(footprint, xfact=rx, yfact=ry, origin=(0, 0))
+
+
+def _finish_geometry(first_paths, normalized_paths, normalized, first_expansion,
+                     guard, rx, ry, progress, *, parallel=True):
+    if not parallel:
+        inaccessible, changed = _inaccessible_copper(first_paths, normalized, first_expansion, guard, rx, ry)
+        progress(70, 'Calculating burn area')
+        return inaccessible, changed, _burn_footprint(normalized_paths, rx, ry)
+    # Paths are complete and read-only. Keep callbacks on the calling thread,
+    # join both calculations before validation, and propagate worker failures.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='burn-footprint') as pool:
+        footprint = pool.submit(_burn_footprint, normalized_paths, rx, ry)
+        inaccessible, changed = _inaccessible_copper(first_paths, normalized, first_expansion, guard, rx, ry)
+        progress(70, 'Finishing burn area')
+        return inaccessible, changed, footprint.result()
+
+
+def with_burn_footprint(plan):
+    """Return a completed snapshot without changing paths or validation results."""
+    if plan.footprint is not None:
+        return plan
+    rx, ry = plan.job.machine.laser_spot_x/2, plan.job.machine.laser_spot_y/2
+    normalized_paths = [scale(path, xfact=1/rx, yfact=1/ry, origin=(0, 0)) for path in plan.paths]
+    return replace(plan, footprint=_burn_footprint(normalized_paths, rx, ry))
+
+
+def generate_isolation(copper, machine, settings, on_progress=None, *, include_footprint=True):
     progress = on_progress or (lambda value, stage: None)
     progress(10, 'Calculating laser clearance')
     s = settings
@@ -111,11 +264,7 @@ def generate_isolation(copper, machine, settings, on_progress=None):
         # compensation. Recheck clearance after rounding exported coordinates.
         rings = [ring for poly in polygons(expanded) for ring in (poly.exterior, *poly.interiors)]
         for ring in rings:
-            coords = []
-            for x, y in ring.coords:
-                point = (round(x, 4), round(y, 4))
-                if not coords or point != coords[-1]:
-                    coords.append(point)
+            coords = _rounded_ring_coordinates(ring)
             if len(coords) < 4:
                 issues.append('An isolation contour collapsed at export precision.')
                 continue
@@ -131,9 +280,11 @@ def generate_isolation(copper, machine, settings, on_progress=None):
             normalized_paths.append(norm_line)
             if lane == 0:
                 first_paths.append(norm_line)
+            # Movement fields must remain native Python numbers, not NumPy scalars.
+            points = coords.tolist()
             for _ in range(s.passes):
-                moves.append(Travel(*coords[0]))
-                moves.extend(Expose(x, y, s.feed, s.power) for x, y in coords[1:])
+                moves.append(Travel(*points[0]))
+                moves.extend(Expose(x, y, s.feed, s.power) for x, y in points[1:])
     if not moves:
         raise ValueError('no isolation paths could be generated')
     # A merged outer outline can hide an inaccessible gap between two pads,
@@ -141,30 +292,28 @@ def generate_isolation(copper, machine, settings, on_progress=None):
     # A round tool cannot reach a sharp concave corner. Allow the ordinary
     # right-angle corner fillet, but detect longer inaccessible recesses.
     # Topology checks separately catch even short gaps and disappearing holes.
-    progress(60, 'Checking inaccessible copper')
-    reachable = unary_union(first_paths).buffer(math.sqrt(2) * (1 + guard) + guard,
-                                               quad_segs=RESOLUTION)
-    missing = normalized.boundary.difference(reachable)
-    inaccessible = scale(missing, xfact=rx, yfact=ry, origin=(0, 0))
-    original_polygons = list(polygons(normalized))
-    expanded_polygons = list(polygons(first_expansion))
-    topology_changed = (len(expanded_polygons) < len(original_polygons) or
-                        sum(len(p.interiors) for p in expanded_polygons) <
-                        sum(len(p.interiors) for p in original_polygons))
+    if include_footprint:
+        progress(60, 'Checking inaccessible copper and calculating burn area')
+        inaccessible, topology_changed, footprint = _finish_geometry(
+            first_paths, normalized_paths, normalized, first_expansion, guard, rx, ry, progress)
+    else:
+        progress(60, 'Checking inaccessible copper')
+        inaccessible, topology_changed = _inaccessible_copper(
+            first_paths, normalized, first_expansion, guard, rx, ry)
+        footprint = None
+        progress(70, 'Copper checks complete')
+    warnings = ()
     if not inaccessible.is_empty or topology_changed:
-        issues.append('Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.')
-    progress(70, 'Calculating burn area')
-    footprint = scale(unary_union(normalized_paths).buffer(1, quad_segs=RESOLUTION),
-                      xfact=rx, yfact=ry, origin=(0, 0))
+        warnings = ('Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.',)
     job = MotionJob(machine, tuple(moves), s.passes)
     geometry_issues = tuple(dict.fromkeys(issues))
     progress(75, 'Validating isolation paths')
     try:
-        validate_moves(job)
+        _validate_generated_paths(job, paths, s.feed, s.power)
     except ValueError as error:
         issues.append(str(error))
     return Plan(job, copper.geometry, board, tuple(paths), footprint,
-                inaccessible, tuple(dict.fromkeys(issues)), lanes, geometry_issues)
+                inaccessible, tuple(dict.fromkeys(issues)), lanes, geometry_issues, warnings)
 
 
 def geometry_svg(geometry):
@@ -180,9 +329,10 @@ def geometry_svg(geometry):
 
 def preview(plan):
     from html import escape
+    plan = with_burn_footprint(plan)
     # Include rejected paths too, so an out-of-board diagnostic is visible.
     x0, y0, x1, y1 = unary_union([plan.board, plan.footprint]).bounds
-    lines = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {max(150, x1-x0+4)} {y1-y0+24+4*len(plan.issues)}">',
+    lines = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {max(150, x1-x0+4)} {y1-y0+24+4*(len(plan.issues)+len(plan.warnings))}">',
              '<title>TraceCAM isolation routing</title><rect width="100%" height="100%" fill="white"/>',
              f'<g transform="translate({2-x0} {2+y1}) scale(1 -1)">']
     for name, geom, style in (
@@ -202,7 +352,10 @@ def preview(plan):
     labels = ['Isolation routing | +X right, +Y up | no mirroring',
               'Brown: copper. Orange: burn footprint. Red: exposure. Blue: laser-off travel. Magenta: inaccessible.',
               'Initial travel unknown. Unused copper remains. Dimensions in mm.',
-              'G-code blocked: review issues below.' if plan.issues else 'Geometry checks passed; physical calibration still required.', *plan.issues]
+              'G-code blocked: review issues below.' if plan.issues else
+              'G-code available; review isolation warnings below.' if plan.warnings else
+              'Geometry checks passed; physical calibration still required.',
+              *plan.issues, *('Warning: ' + warning for warning in plan.warnings)]
     for i, label in enumerate(labels):
         lines.append(f'<text x="2" y="{y1-y0+6+4*i}">{escape(label)}</text>')
     return '\n'.join([*lines, '</g></svg>']) + '\n'

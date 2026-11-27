@@ -1,0 +1,57 @@
+EVSE potencia: generation through displayed preview, 2026-11-27
+
+Native Windows MainWindow/Worker/BoardView workflow, Intel UHD Graphics 730,
+Qt 6.12.0, Python 3.12.10, Shapely 2.2.0. Five contours, 0.01 mm spacing,
+0.02 x 0.01 mm spot, board fitted with 1 mm margin. Normal layer visibility:
+burn footprint enabled, travel hidden. Nominal viewport 884 x 456 logical
+pixels, device pixel ratio 1.25 (layout can change as progress is hidden).
+
+Two primary runs, each in a fresh window with an empty application cache:
+Milestone from starting generation       Run 1       Run 2       Mean
+Paths displayed                         29.23 s     29.95 s     29.59 s
+Complete preview displayed              44.79 s     46.04 s     45.42 s
+
+Average preparation costs:
+Gerber import                            2.10 s
+Isolation generation                    20.17 s
+Qt geometry and motion paths             0.96 s
+Exposure mesh preparation                6.44 s
+Burn-footprint mesh preparation         15.51 s
+Copper mesh preparation                  0.20 s
+Remaining small meshes and UI overhead account for the balance. The first
+path frame overlaps background burn-footprint preparation, so individual
+timers should not be added to claim an exact end-to-end total.
+
+GPU upload/drawing plus glFinish on first paint:
+Paths: 8.60 ms and 54.18 ms (mean 31.39 ms).
+Complete preview: 7.20 ms and 6.06 ms (mean 6.63 ms).
+Both runs spent about 0.02 seconds from full worker result to frame swap.
+CPU-side mesh preparation, rather than drawing the completed GPU meshes,
+dominates the preview delay. Burn-footprint mesh preparation is the largest
+individual preview operation. Isolation remains the largest combined stage.
+
+Method: low-overhead wrappers time import, isolation, Qt paths and each mesh.
+The real start_generation('isolation') method drives the actual worker,
+progressive signals, scene setup, buffer upload and rendering. First paints
+are synchronized with glFinish; completion is recorded on Qt frameSwapped.
+This includes event delivery and frame presentation by Qt, but does not measure
+physical monitor scanout. Application launch, OpenGL context startup and board
+fitting are outside the timer. File and driver caches may be warm. Export
+serialization is deferred exactly as in production and is not included.
+
+A third verification run displayed paths at 29.49 s and the full preview at
+45.24 s, with five uploaded visible-layer buffers. The native window capture
+was visually inspected and shows the complete EVSE board. Standard QWidget
+and raw framebuffer captures omit this GL viewport on this setup, so the
+reusable harness uses native composited window capture. Screenshot capture
+occurs after timing and is excluded.
+
+Every run produced 3,335 loops and 705,577 movements, with the same inaccessible
+copper diagnostic. No production application code was changed for profiling.
+
+Raw primary results: preview-display.json
+Verification results: preview-display-verification.json
+Verified screenshot: ../../output/preview-display-verification/run-1.png
+
+Reproduce (opens a temporary native window for each run):
+.\.venv\Scripts\python tools/profile_preview_display.py

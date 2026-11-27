@@ -68,9 +68,13 @@ def main():
     if not args.no_profile:
         for name in ('buffer', 'distance', 'difference', 'simplify', 'normalize', 'covers'):
             instrument(BaseGeometry, name)
-        for name in ('unary_union', 'scale', 'validate_moves'):
+        for name in ('unary_union', 'scale', 'simplify', 'validate_moves', '_validate_generated_paths'):
             instrument(isolation, name)
     report['profiling_enabled'] = not args.no_profile
+    if not args.no_profile:
+        report['profiling_note'] = (
+            'cProfile covers the calling thread only; parallel contour work appears as waits. '
+            'Geometry operation timers include workers and overlap; do not sum them as wall time.')
     profiler = cProfile.Profile()
     try:
         plan = stage('isolation', lambda: isolation.generate_isolation(copper, machine, settings)

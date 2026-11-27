@@ -1,0 +1,812 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "python": "3.12.10",
+  "shapely": "2.2.0",
+  "logical_cpus": 8,
+  "processor": "Intel64 Family 6 Model 151 Stepping 5, GenuineIntel",
+  "settings": {
+    "board_x": 4.0,
+    "board_y": 4.0,
+    "board_width": 181.0,
+    "board_height": 166.0,
+    "origin_x": 5,
+    "origin_y": 5,
+    "feed": 600,
+    "power": 200,
+    "contour_count": 5,
+    "contour_offset": 0.01,
+    "passes": 1
+  },
+  "runs": [
+    {
+      "mode": "generation",
+      "workers": 1,
+      "tasks": [
+        {
+          "lane": 1,
+          "start_s": 3.1471989000001486,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.7914407999996911,
+              "thread_cpu_s": 0.796875
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.279890599999817,
+              "thread_cpu_s": 1.265625
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.002143500000329368,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 2.0750757000000704,
+          "thread_cpu_s": 2.0625,
+          "end_s": 5.222284399999808
+        },
+        {
+          "lane": 2,
+          "start_s": 5.924847199999931,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.7541145999998662,
+              "thread_cpu_s": 0.75
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.4575042000001304,
+              "thread_cpu_s": 1.4375
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.002609600000141654,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 2.2156942999999956,
+          "thread_cpu_s": 2.203125,
+          "end_s": 8.140545300000213
+        },
+        {
+          "lane": 3,
+          "start_s": 8.919509899999866,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.7378910000002179,
+              "thread_cpu_s": 0.734375
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.4878349999999045,
+              "thread_cpu_s": 1.421875
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0025884000001497043,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 2.2298059000004287,
+          "thread_cpu_s": 2.15625,
+          "end_s": 11.149318900000253
+        },
+        {
+          "lane": 4,
+          "start_s": 12.010323399999834,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.747816800000237,
+              "thread_cpu_s": 0.75
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.5831975999999486,
+              "thread_cpu_s": 1.578125
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.002892599999995582,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 2.3354285000000345,
+          "thread_cpu_s": 2.328125,
+          "end_s": 14.345754200000101
+        }
+      ],
+      "shared": [
+        {
+          "operation": "simplify",
+          "wall_s": 0.844420700000228,
+          "thread_cpu_s": 0.828125
+        },
+        {
+          "operation": "normalize",
+          "wall_s": 0.0016891000000214262,
+          "thread_cpu_s": 0.0
+        },
+        {
+          "operation": "simplify",
+          "wall_s": 1.1455623000001651,
+          "thread_cpu_s": 1.125
+        }
+      ],
+      "iterator_wait_s": 10.848132800000258,
+      "path_processing_s": 3.744013200000154,
+      "contours_start_s": 0.5765415000000758,
+      "total_s": 29.08673379999982,
+      "shared_preparation_s": 1.9916721000004145,
+      "offset_wait_s": 8.856460699999843,
+      "stages": {
+        "laser_clearance_s": 0.5765415000000758,
+        "shared_contour_preparation_s": 1.9916721000004145,
+        "offset_wait_s": 8.856460699999843,
+        "path_processing_s": 3.744013200000154,
+        "inaccessible_s": 2.9816749999999956,
+        "burn_footprint_s": 8.362210299999788,
+        "validation_and_return_s": 2.574148100000002
+      },
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5"
+    },
+    {
+      "mode": "generation",
+      "workers": 4,
+      "tasks": [
+        {
+          "lane": 1,
+          "start_s": 3.2489838999999847,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 2.6002527000000555,
+              "thread_cpu_s": 0.96875
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.339014500000303,
+              "thread_cpu_s": 1.296875
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0019485000002532615,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 3.9428892999999334,
+          "thread_cpu_s": 2.265625,
+          "end_s": 7.191876500000035
+        },
+        {
+          "lane": 2,
+          "start_s": 3.2492792000002737,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 3.9426508000001377,
+              "thread_cpu_s": 0.890625
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.4876665000001594,
+              "thread_cpu_s": 1.46875
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.002684300000055373,
+              "thread_cpu_s": 0.015625
+            }
+          ],
+          "wall_s": 5.444763800000146,
+          "thread_cpu_s": 2.375,
+          "end_s": 8.694046900000103
+        },
+        {
+          "lane": 3,
+          "start_s": 3.249843999999939,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.8964536000003136,
+              "thread_cpu_s": 0.90625
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 3.02706470000021,
+              "thread_cpu_s": 1.65625
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.004101300000002084,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 3.9382815999997547,
+          "thread_cpu_s": 2.578125,
+          "end_s": 7.188128700000107
+        },
+        {
+          "lane": 4,
+          "start_s": 3.250092200000381,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 5.444064199999957,
+              "thread_cpu_s": 0.921875
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.723985900000116,
+              "thread_cpu_s": 1.640625
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0026966999998876418,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 7.182942800000092,
+          "thread_cpu_s": 2.578125,
+          "end_s": 10.433037300000251
+        }
+      ],
+      "shared": [
+        {
+          "operation": "simplify",
+          "wall_s": 0.9086953999999423,
+          "thread_cpu_s": 0.90625
+        },
+        {
+          "operation": "normalize",
+          "wall_s": 0.0020104000000173983,
+          "thread_cpu_s": 0.015625
+        },
+        {
+          "operation": "simplify",
+          "wall_s": 1.1622314000001097,
+          "thread_cpu_s": 1.140625
+        }
+      ],
+      "iterator_wait_s": 7.500562100000479,
+      "path_processing_s": 5.553901099999621,
+      "contours_start_s": 0.5631225000001905,
+      "total_s": 27.056221000000278,
+      "shared_preparation_s": 2.0729372000000694,
+      "offset_wait_s": 5.42762490000041,
+      "stages": {
+        "laser_clearance_s": 0.5631225000001905,
+        "shared_contour_preparation_s": 2.0729372000000694,
+        "offset_wait_s": 5.42762490000041,
+        "path_processing_s": 5.553901099999621,
+        "inaccessible_s": 3.048024099999566,
+        "burn_footprint_s": 8.014208000000053,
+        "validation_and_return_s": 2.3763879000002817
+      },
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5"
+    },
+    {
+      "mode": "generation",
+      "workers": 4,
+      "tasks": [
+        {
+          "lane": 1,
+          "start_s": 3.1581655999998475,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 3.7880506000001333,
+              "thread_cpu_s": 0.890625
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 2.8217415999997684,
+              "thread_cpu_s": 1.203125
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.002298000000337197,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 6.614985600000182,
+          "thread_cpu_s": 2.09375,
+          "end_s": 9.77315520000002
+        },
+        {
+          "lane": 2,
+          "start_s": 3.158545199999935,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 2.3647138000001178,
+              "thread_cpu_s": 0.859375
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 4.216260200000306,
+              "thread_cpu_s": 1.359375
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.002171599999655882,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 6.584830899999815,
+          "thread_cpu_s": 2.21875,
+          "end_s": 9.743379099999856
+        },
+        {
+          "lane": 3,
+          "start_s": 3.159173699999883,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 5.057957600000009,
+              "thread_cpu_s": 0.828125
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.544016400000146,
+              "thread_cpu_s": 1.4375
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.00267230000008567,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 6.608772399999907,
+          "thread_cpu_s": 2.265625,
+          "end_s": 9.767948599999727
+        },
+        {
+          "lane": 4,
+          "start_s": 3.159385200000088,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.8371379000000161,
+              "thread_cpu_s": 0.8125
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 5.746877199999744,
+              "thread_cpu_s": 1.484375
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0038613000001532782,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 6.601612800000112,
+          "thread_cpu_s": 2.3125,
+          "end_s": 9.761002400000052
+        }
+      ],
+      "shared": [
+        {
+          "operation": "simplify",
+          "wall_s": 0.8465769999997974,
+          "thread_cpu_s": 0.84375
+        },
+        {
+          "operation": "normalize",
+          "wall_s": 0.001273599999876751,
+          "thread_cpu_s": 0.0
+        },
+        {
+          "operation": "simplify",
+          "wall_s": 1.1311694000000898,
+          "thread_cpu_s": 1.109375
+        }
+      ],
+      "iterator_wait_s": 8.595460699999876,
+      "path_processing_s": 3.629833800000142,
+      "contours_start_s": 0.5438813000000664,
+      "total_s": 25.70933869999999,
+      "shared_preparation_s": 1.979019999999764,
+      "offset_wait_s": 6.616440700000112,
+      "stages": {
+        "laser_clearance_s": 0.5438813000000664,
+        "shared_contour_preparation_s": 1.979019999999764,
+        "offset_wait_s": 6.616440700000112,
+        "path_processing_s": 3.629833800000142,
+        "inaccessible_s": 2.9733148000000256,
+        "burn_footprint_s": 7.697753399999783,
+        "validation_and_return_s": 2.2690835000003062
+      },
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5"
+    },
+    {
+      "mode": "generation",
+      "workers": 1,
+      "tasks": [
+        {
+          "lane": 1,
+          "start_s": 3.169571999999789,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.8027243999999882,
+              "thread_cpu_s": 0.796875
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.3111607000000731,
+              "thread_cpu_s": 1.3125
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0019881999996869126,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 2.1167316999999457,
+          "thread_cpu_s": 2.125,
+          "end_s": 5.286308399999598
+        },
+        {
+          "lane": 2,
+          "start_s": 5.9610898999999336,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.7922322000003987,
+              "thread_cpu_s": 0.78125
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.4129941000001054,
+              "thread_cpu_s": 1.375
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0021796000000904314,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 2.2081844999997884,
+          "thread_cpu_s": 2.15625,
+          "end_s": 8.16927719999967
+        },
+        {
+          "lane": 3,
+          "start_s": 8.90736059999972,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.7277662999999848,
+              "thread_cpu_s": 0.734375
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.4099703000001682,
+              "thread_cpu_s": 1.40625
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0017579000000296219,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 2.140168800000083,
+          "thread_cpu_s": 2.140625,
+          "end_s": 11.047532399999909
+        },
+        {
+          "lane": 4,
+          "start_s": 11.817492499999844,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.7227190000003247,
+              "thread_cpu_s": 0.734375
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.5104595000002519,
+              "thread_cpu_s": 1.484375
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0020137999999860767,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 2.236006599999655,
+          "thread_cpu_s": 2.234375,
+          "end_s": 14.053502599999774
+        }
+      ],
+      "shared": [
+        {
+          "operation": "simplify",
+          "wall_s": 0.8720962000002146,
+          "thread_cpu_s": 0.875
+        },
+        {
+          "operation": "normalize",
+          "wall_s": 0.001222300000335963,
+          "thread_cpu_s": 0.0
+        },
+        {
+          "operation": "simplify",
+          "wall_s": 1.1153626999998778,
+          "thread_cpu_s": 1.09375
+        }
+      ],
+      "iterator_wait_s": 10.69030740000062,
+      "path_processing_s": 3.6489565000001676,
+      "contours_start_s": 0.5582627999997385,
+      "total_s": 27.43906049999987,
+      "shared_preparation_s": 1.9886812000004284,
+      "offset_wait_s": 8.701626200000192,
+      "stages": {
+        "laser_clearance_s": 0.5582627999997385,
+        "shared_contour_preparation_s": 1.9886812000004284,
+        "offset_wait_s": 8.701626200000192,
+        "path_processing_s": 3.6489565000001676,
+        "inaccessible_s": 2.839667499999905,
+        "burn_footprint_s": 7.4315588999998,
+        "validation_and_return_s": 2.270296900000176
+      },
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5"
+    },
+    {
+      "mode": "contours_only",
+      "workers": 1,
+      "tasks": [
+        {
+          "lane": 1,
+          "start_s": 1.9975299999996423,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.7545333999996728,
+              "thread_cpu_s": 0.75
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.174690499999997,
+              "thread_cpu_s": 1.15625
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0022361999999702675,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 1.94514479999998,
+          "thread_cpu_s": 1.921875,
+          "end_s": 3.9426800999999614
+        },
+        {
+          "lane": 2,
+          "start_s": 3.942692099999931,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.7721968999999262,
+              "thread_cpu_s": 0.734375
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.347909499999787,
+              "thread_cpu_s": 1.328125
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.001754999999775464,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 2.122958099999778,
+          "thread_cpu_s": 2.0625,
+          "end_s": 6.065651800000069
+        },
+        {
+          "lane": 3,
+          "start_s": 6.065661399999954,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.73785880000014,
+              "thread_cpu_s": 0.703125
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.4394779999997809,
+              "thread_cpu_s": 1.40625
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0017456999999012623,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 2.179778499999884,
+          "thread_cpu_s": 2.109375,
+          "end_s": 8.24544079999987
+        },
+        {
+          "lane": 4,
+          "start_s": 8.245451400000093,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.7337150000003021,
+              "thread_cpu_s": 0.734375
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.49721049999971,
+              "thread_cpu_s": 1.46875
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0019734999996217084,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 2.233675200000107,
+          "thread_cpu_s": 2.203125,
+          "end_s": 10.479127699999935
+        }
+      ],
+      "shared": [
+        {
+          "operation": "simplify",
+          "wall_s": 0.8694470000000365,
+          "thread_cpu_s": 0.84375
+        },
+        {
+          "operation": "normalize",
+          "wall_s": 0.0013122000000294065,
+          "thread_cpu_s": 0.0
+        },
+        {
+          "operation": "simplify",
+          "wall_s": 1.1265227999997478,
+          "thread_cpu_s": 1.125
+        }
+      ],
+      "iterator_wait_s": 10.479407199999514,
+      "path_processing_s": 3.4000004234258085e-06,
+      "contours_start_s": 2.4000000848900527e-06,
+      "total_s": 10.479419699999653,
+      "shared_preparation_s": 1.9972819999998137,
+      "offset_wait_s": 8.4821251999997
+    },
+    {
+      "mode": "contours_only",
+      "workers": 4,
+      "tasks": [
+        {
+          "lane": 1,
+          "start_s": 1.990248299999621,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 3.660043400000177,
+              "thread_cpu_s": 0.875
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 2.80650949999972,
+              "thread_cpu_s": 1.1875
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.015506100000038714,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 6.502223599999979,
+          "thread_cpu_s": 2.078125,
+          "end_s": 8.492475300000024
+        },
+        {
+          "lane": 2,
+          "start_s": 1.99061249999977,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 2.304970499999854,
+              "thread_cpu_s": 0.875
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 4.190118200000143,
+              "thread_cpu_s": 1.296875
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0022263000000748434,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 6.500797700000021,
+          "thread_cpu_s": 2.171875,
+          "end_s": 8.491414799999802
+        },
+        {
+          "lane": 3,
+          "start_s": 1.9908446999997977,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 0.8600234000000455,
+              "thread_cpu_s": 0.859375
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 5.602634000000307,
+              "thread_cpu_s": 1.390625
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.0017614999997022096,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 6.465936699999929,
+          "thread_cpu_s": 2.25,
+          "end_s": 8.456784900000002
+        },
+        {
+          "lane": 4,
+          "start_s": 1.9910796999997729,
+          "operations": [
+            {
+              "operation": "buffer",
+              "wall_s": 4.892584700000043,
+              "thread_cpu_s": 0.859375
+            },
+            {
+              "operation": "simplify",
+              "wall_s": 1.5956185999998524,
+              "thread_cpu_s": 1.515625
+            },
+            {
+              "operation": "normalize",
+              "wall_s": 0.00266269999974611,
+              "thread_cpu_s": 0.0
+            }
+          ],
+          "wall_s": 6.494611200000236,
+          "thread_cpu_s": 2.390625,
+          "end_s": 8.485692799999924
+        }
+      ],
+      "shared": [
+        {
+          "operation": "simplify",
+          "wall_s": 0.8616484999997738,
+          "thread_cpu_s": 0.84375
+        },
+        {
+          "operation": "normalize",
+          "wall_s": 0.0021007999998801097,
+          "thread_cpu_s": 0.0
+        },
+        {
+          "operation": "simplify",
+          "wall_s": 1.1252856000000975,
+          "thread_cpu_s": 1.109375
+        }
+      ],
+      "iterator_wait_s": 8.494000299999698,
+      "path_processing_s": 2.7999999474559445e-06,
+      "contours_start_s": 2.999999651365215e-06,
+      "total_s": 8.494015899999795,
+      "shared_preparation_s": 1.9890348999997514,
+      "offset_wait_s": 6.504965399999946
+    }
+  ]
+}

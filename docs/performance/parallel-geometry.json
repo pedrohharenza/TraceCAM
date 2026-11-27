@@ -1,0 +1,50 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "settings": {
+    "board_x": 4.0,
+    "board_y": 4.0,
+    "board_width": 181.0,
+    "board_height": 166.0,
+    "origin_x": 5,
+    "origin_y": 5,
+    "feed": 600,
+    "power": 200,
+    "contour_count": 5,
+    "contour_offset": 0.01,
+    "passes": 1
+  },
+  "runs": [
+    {
+      "parallel": false,
+      "isolation_s": 22.636219499999697,
+      "final_geometry_s": 10.921766500000103,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5",
+      "loops": 3335,
+      "movements": 705577
+    },
+    {
+      "parallel": true,
+      "isolation_s": 21.258366199999728,
+      "final_geometry_s": 9.158646200000021,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5",
+      "loops": 3335,
+      "movements": 705577
+    },
+    {
+      "parallel": true,
+      "isolation_s": 20.811830499999814,
+      "final_geometry_s": 8.804542700000184,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5",
+      "loops": 3335,
+      "movements": 705577
+    },
+    {
+      "parallel": false,
+      "isolation_s": 23.06572049999977,
+      "final_geometry_s": 11.170090999999957,
+      "output_sha256": "3e3b3077331938c81bb43e0732a1bd6b4b4a86cf6f879f86ddd1dd7419b3aea5",
+      "loops": 3335,
+      "movements": 705577
+    }
+  ]
+}
