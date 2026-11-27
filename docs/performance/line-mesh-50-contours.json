@@ -1,0 +1,100 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "contours": 50,
+  "movements": 4805890,
+  "path_elements": 4805890,
+  "runs": [
+    {
+      "levels": [
+        {
+          "tolerance": 0.002,
+          "simplify_s": 4.932064399999945,
+          "extract_segments_s": 0.3950308999992558,
+          "mesh_s": 0.9120621000001847
+        },
+        {
+          "tolerance": 0.008,
+          "simplify_s": 4.5252794999996695,
+          "extract_segments_s": 0.8230087000010826,
+          "mesh_s": 0.5257072000003973
+        },
+        {
+          "tolerance": 0.032,
+          "simplify_s": 4.10725580000144,
+          "extract_segments_s": 0.18623680000018794,
+          "mesh_s": 0.30348550000053365
+        },
+        {
+          "tolerance": 0.128,
+          "simplify_s": 3.8807665999993333,
+          "extract_segments_s": 0.13355150000097638,
+          "mesh_s": 0.17997439999999187
+        },
+        {
+          "tolerance": 0.512,
+          "simplify_s": 3.7284758999994665,
+          "extract_segments_s": 0.1064105000004929,
+          "mesh_s": 0.11646219999965979
+        },
+        {
+          "tolerance": 2.048,
+          "simplify_s": 3.651428200000737,
+          "extract_segments_s": 0.09178559999963909,
+          "mesh_s": 0.08609869999963848
+        }
+      ],
+      "extract_segments_s": 4.622686699998667,
+      "full_mesh_s": 5.024779299999864,
+      "construct_curves_s": 1.8850621999990835,
+      "total_s": 40.48693599999933,
+      "base_bytes": 689343840,
+      "all_mesh_bytes": 1001050560
+    },
+    {
+      "levels": [
+        {
+          "tolerance": 0.002,
+          "simplify_s": 5.041082699999606,
+          "extract_segments_s": 0.4240353999994113,
+          "mesh_s": 0.9238903999994363
+        },
+        {
+          "tolerance": 0.008,
+          "simplify_s": 4.45200880000084,
+          "extract_segments_s": 0.2819491000009293,
+          "mesh_s": 0.5199279000007664
+        },
+        {
+          "tolerance": 0.032,
+          "simplify_s": 4.153896199999508,
+          "extract_segments_s": 0.19155870000031427,
+          "mesh_s": 0.31786230000034266
+        },
+        {
+          "tolerance": 0.128,
+          "simplify_s": 3.9080379999995785,
+          "extract_segments_s": 0.1339760999999271,
+          "mesh_s": 0.1786536999989039
+        },
+        {
+          "tolerance": 0.512,
+          "simplify_s": 3.683067800000572,
+          "extract_segments_s": 0.10028230000170879,
+          "mesh_s": 0.11551800000052026
+        },
+        {
+          "tolerance": 2.048,
+          "simplify_s": 3.639744199999768,
+          "extract_segments_s": 0.08998199999950884,
+          "mesh_s": 0.11219190000156232
+        }
+      ],
+      "extract_segments_s": 4.529726299999311,
+      "full_mesh_s": 4.788928300000407,
+      "construct_curves_s": 1.6197745999998006,
+      "total_s": 39.49094359999981,
+      "base_bytes": 689343840,
+      "all_mesh_bytes": 1001050560
+    }
+  ]
+}

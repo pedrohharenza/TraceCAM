@@ -21,6 +21,7 @@
     "power": 200,
     "contour_count": 5,
     "contour_offset": 0.01,
+    "path_tolerance": 0.0005,
     "passes": 1
   }
 }

@@ -124,6 +124,9 @@ class DesktopTests(unittest.TestCase):
                 self.config['machine']['laser_spot_x'] = .03
                 prepare(source, self.config, 'isolation', cache=cache, defer_exports=True)
                 self.assertEqual(build.call_count, 3)
+                self.config['isolation']['path_tolerance'] = 0
+                prepare(source, self.config, 'isolation', cache=cache, defer_exports=True)
+                self.assertEqual(build.call_count, 4)
 
     def test_desktop_defers_serialization_until_export_and_keeps_snapshot(self):
         from tracecam import ui
@@ -489,6 +492,25 @@ class DesktopTests(unittest.TestCase):
                 self.assertLessEqual((after-position).manhattanLength(), 2)
                 self.assertAlmostEqual(view.transform().m11()/old_scale, 1.25 if delta > 0 else .8)
 
+    def test_coordinates_follow_hover_and_button_movement(self):
+        from PySide6.QtCore import QEvent, QPoint, Qt
+        from PySide6.QtGui import QMouseEvent
+        self.window.show()
+        self.app.processEvents()
+        view = self.window.view
+        self.assertTrue(view.viewport().hasMouseTracking())
+        for index, buttons in enumerate((Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton,
+                                        Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton)):
+            cursor = view.viewport().rect().center() + QPoint(index * 10, index * 5)
+            self.window.coordinates.clear()
+            event = QMouseEvent(QEvent.Type.MouseMove, QPointF(cursor),
+                                QPointF(view.viewport().mapToGlobal(cursor)),
+                                Qt.MouseButton.NoButton, buttons, Qt.KeyboardModifier.NoModifier)
+            self.app.sendEvent(view.viewport(), event)
+            point = view.mapToScene(cursor)
+            self.assertEqual(self.window.coordinates.text(),
+                             f'X {point.x():.4f}   Y {-point.y():.4f} mm')
+
     def test_panning_at_fit_and_zoomed_out_without_scrollbars(self):
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
@@ -504,6 +526,9 @@ class DesktopTests(unittest.TestCase):
             center = view.viewport().rect().center()
             QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=center)
             QTest.mouseMove(view.viewport(), center + QPoint(70, 40))
+            point = view.mapToScene(center + QPoint(70, 40))
+            self.assertEqual(self.window.coordinates.text(),
+                             f'X {point.x():.4f}   Y {-point.y():.4f} mm')
             QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=center + QPoint(70, 40))
             self.app.processEvents()
             delta = view.mapFromScene(5, -5) - before

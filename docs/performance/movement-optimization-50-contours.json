@@ -1,0 +1,111 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "machine": {
+    "controller": "grbl-1.1",
+    "width": 220,
+    "height": 220,
+    "max_power": 1000,
+    "laser_mode": "M4",
+    "max_travel_x": 220,
+    "max_travel_y": 220,
+    "laser_spot_x": 0.02,
+    "laser_spot_y": 0.01
+  },
+  "settings": {
+    "board_x": 4.0,
+    "board_y": 4.0,
+    "board_width": 181.0,
+    "board_height": 166.0,
+    "origin_x": 5,
+    "origin_y": 5,
+    "feed": 600,
+    "power": 200,
+    "contour_count": 50,
+    "contour_offset": 0.01,
+    "passes": 1,
+    "path_tolerance": 0.0005
+  },
+  "notes": "Path-only generation. Accuracy checks and hashes run outside measured generation.",
+  "runs": [
+    {
+      "tolerance_mm": 0,
+      "generation_s": 32.73257989999911,
+      "movements": 4805890,
+      "loops": 18780,
+      "issues": [],
+      "warnings": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.",
+        "2 isolation contour(s) collapsed at export precision (0.0001 mm) and were skipped. Review the marked locations."
+      ],
+      "max_sampled_deviation_mm": 0,
+      "all_loops_closed_and_simple": false,
+      "non_simple_original_loops_retained": 6,
+      "all_changed_loops_closed_and_simple": true,
+      "paths_sha256": "1294a9431e521a35c8e064520134c88074b17b61ce9b5b57d3257b8bc9cc0c6c"
+    },
+    {
+      "tolerance_mm": 0.00025,
+      "generation_s": 41.0247672000005,
+      "movements": 2190860,
+      "loops": 18780,
+      "issues": [],
+      "warnings": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.",
+        "2 isolation contour(s) collapsed at export precision (0.0001 mm) and were skipped. Review the marked locations."
+      ],
+      "max_sampled_deviation_mm": 0.00017928873580962321,
+      "all_loops_closed_and_simple": false,
+      "non_simple_original_loops_retained": 6,
+      "all_changed_loops_closed_and_simple": true,
+      "paths_sha256": "d8b969b016892423e85d6176850ffa9b00b8fce1c397221ff9a07feaa2cda334"
+    },
+    {
+      "tolerance_mm": 0.0005,
+      "generation_s": 39.55354200000147,
+      "movements": 1530292,
+      "loops": 18780,
+      "issues": [],
+      "warnings": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.",
+        "2 isolation contour(s) collapsed at export precision (0.0001 mm) and were skipped. Review the marked locations."
+      ],
+      "max_sampled_deviation_mm": 0.00042928193295244273,
+      "all_loops_closed_and_simple": false,
+      "non_simple_original_loops_retained": 6,
+      "all_changed_loops_closed_and_simple": true,
+      "paths_sha256": "87da8a9a0ff0a7901b3abd0173699939727c2f3d5452bb1cfbcda117a529efdb"
+    },
+    {
+      "tolerance_mm": 0.001,
+      "generation_s": 39.48063550000006,
+      "movements": 1194051,
+      "loops": 18780,
+      "issues": [],
+      "warnings": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.",
+        "2 isolation contour(s) collapsed at export precision (0.0001 mm) and were skipped. Review the marked locations."
+      ],
+      "max_sampled_deviation_mm": 0.0009292862524928966,
+      "all_loops_closed_and_simple": false,
+      "non_simple_original_loops_retained": 6,
+      "all_changed_loops_closed_and_simple": true,
+      "paths_sha256": "da519d06790ff14532054e5d5c7c555192161a13f73a81f70e8df8e7ea7eff06"
+    },
+    {
+      "tolerance_mm": 0.0005,
+      "generation_s": 39.71780079999735,
+      "movements": 1530292,
+      "loops": 18780,
+      "issues": [],
+      "warnings": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.",
+        "2 isolation contour(s) collapsed at export precision (0.0001 mm) and were skipped. Review the marked locations."
+      ],
+      "max_sampled_deviation_mm": 0.00042928193295244273,
+      "all_loops_closed_and_simple": false,
+      "non_simple_original_loops_retained": 6,
+      "all_changed_loops_closed_and_simple": true,
+      "paths_sha256": "87da8a9a0ff0a7901b3abd0173699939727c2f3d5452bb1cfbcda117a529efdb"
+    }
+  ]
+}

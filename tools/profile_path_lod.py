@@ -35,8 +35,8 @@ def main():
     start = perf_counter()
     mesh = line_mesh(path, lod=True)
     report = {'source_sha256': copper.source_hash, 'settings': settings.__dict__,
-              'prepare_s': perf_counter()-start, 'full_segments': mesh.count//6,
-              'levels': [{'tolerance_mm': tolerance, 'segments': level.count//6,
+              'prepare_s': perf_counter()-start, 'full_segments': mesh.count,
+              'levels': [{'tolerance_mm': tolerance, 'segments': level.count,
                           'bytes': len(level.vertices)} for tolerance, level in mesh.levels]}
     print(json.dumps(report), flush=True)
     app = QApplication([])

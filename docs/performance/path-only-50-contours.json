@@ -1,0 +1,66 @@
+{
+  "source_sha256": "0c8461174053dbe6206dadfb6a031169af7f415e76fc50e3c519ba8f973a90b8",
+  "import_s": 2.200808599998709,
+  "contour_count": 50,
+  "contour_offset_mm": 0.01,
+  "include_footprint": false,
+  "runs": [
+    {
+      "path_construction_s": 25.71453929999734,
+      "contour_wait_s": 4.6137338999942585,
+      "copper_clearance_s": 12.088235900042491,
+      "clearance_calls": 18780,
+      "total_s": 34.20451250000042,
+      "validation_s": 0.304064500000095,
+      "initial_clearance_s": 0.5316622999998799,
+      "path_construction_excluding_clearance_s": 13.62630339995485,
+      "final_geometry_s": 3.040473099999872,
+      "output_sha256": "780b892b87654b59474298ead9aba63214aac0b861cf94480f87bc10e6396884",
+      "movements": 4805890,
+      "loops": 18780,
+      "issues": [],
+      "warnings": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.",
+        "2 isolation contour(s) collapsed at export precision (0.0001 mm) and were skipped. Review the marked locations."
+      ]
+    },
+    {
+      "path_construction_s": 24.558526899993012,
+      "contour_wait_s": 4.567224800002805,
+      "copper_clearance_s": 11.693103299858194,
+      "clearance_calls": 18780,
+      "total_s": 33.10390710000138,
+      "validation_s": 0.30086670000127924,
+      "initial_clearance_s": 0.6003071000013733,
+      "path_construction_excluding_clearance_s": 12.865423600134818,
+      "final_geometry_s": 3.076945999999225,
+      "output_sha256": "780b892b87654b59474298ead9aba63214aac0b861cf94480f87bc10e6396884",
+      "movements": 4805890,
+      "loops": 18780,
+      "issues": [],
+      "warnings": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.",
+        "2 isolation contour(s) collapsed at export precision (0.0001 mm) and were skipped. Review the marked locations."
+      ]
+    },
+    {
+      "path_construction_s": 24.894842499992592,
+      "contour_wait_s": 4.674012400002539,
+      "copper_clearance_s": 12.112359200084029,
+      "clearance_calls": 18780,
+      "total_s": 33.60199730000022,
+      "validation_s": 0.31691089999912947,
+      "initial_clearance_s": 0.5860857000006945,
+      "path_construction_excluding_clearance_s": 12.782483299908563,
+      "final_geometry_s": 3.1301024000003963,
+      "output_sha256": "780b892b87654b59474298ead9aba63214aac0b861cf94480f87bc10e6396884",
+      "movements": 4805890,
+      "loops": 18780,
+      "issues": [],
+      "warnings": [
+        "Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.",
+        "2 isolation contour(s) collapsed at export precision (0.0001 mm) and were skipped. Review the marked locations."
+      ]
+    }
+  ]
+}

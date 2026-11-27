@@ -65,14 +65,16 @@ class Isolation:
     contour_count: int
     contour_offset: float
     passes: int = 1
+    path_tolerance: float = 0.0005
 
     def __post_init__(self):
+        number('path_tolerance', self.path_tolerance)
         for field in ('board_x', 'board_y', 'origin_x', 'origin_y'):
             number(field, getattr(self, field))
         for field in ('board_width', 'board_height', 'feed', 'power', 'contour_offset'):
             number(field, getattr(self, field), positive=True)
-        if type(self.contour_count) is not int or not 1 <= self.contour_count <= 100:
-            raise ValueError('contour_count must be an integer from 1 to 100')
+        if type(self.contour_count) is not int or not 1 <= self.contour_count <= 999:
+            raise ValueError('contour_count must be an integer from 1 to 999')
         if self.contour_offset < 0.0001:
             raise ValueError('contour_offset must be at least 0.0001 mm (export precision)')
         if type(self.passes) is not int or not 1 <= self.passes <= 100:
@@ -112,6 +114,39 @@ def _rounded_ring_coordinates(ring):
     keep = np.ones(len(coordinates), dtype=bool)
     keep[1:] = np.any(coordinates[1:] != coordinates[:-1], axis=1)
     return coordinates[keep]
+
+
+def _checked_path(coords, rx, ry, copper_index, clearance, board):
+    line = LineString(coords)
+    normalized = scale(line, xfact=1/rx, yfact=1/ry, origin=(0, 0))
+    copper_bad = _clearance_violation(normalized, copper_index, clearance)
+    x0, y0, x1, y1 = line.bounds
+    bounds_bad = not board.covers(box(x0-rx, y0-ry, x1+rx, y1+ry))
+    return coords, line, normalized, copper_bad, bounds_bad
+
+
+def _optimized_path(coords, tolerance, rx, ry, copper_index, clearance, board):
+    """Simplify a rounded reference, retaining the original if checks fail.
+
+    Reserve the worst-case endpoint rounding displacement from the error
+    budget. Douglas-Peucker's segment deviation plus that displacement bounds
+    the change from the original exported polyline, including between vertices.
+    """
+    rounding_error = math.sqrt(2) * 0.00005
+    if tolerance > rounding_error and len(coords) > 4:
+        reference = LineString(coords)
+        if reference.is_ring:
+            for factor in (1, .5, .25):
+                budget = tolerance * factor - rounding_error
+                if budget <= 0:
+                    break
+                candidate = _rounded_ring_coordinates(simplify(reference, budget, preserve_topology=True))
+                if not 4 <= len(candidate) < len(coords):
+                    continue
+                checked = _checked_path(candidate, rx, ry, copper_index, clearance, board)
+                if checked[1].is_ring and not checked[3] and not checked[4]:
+                    return checked
+    return _checked_path(coords, rx, ry, copper_index, clearance, board)
 
 
 def _validate_generated_paths(job, paths, feed, power):
@@ -258,6 +293,7 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
     first_world = scale(first_expansion, xfact=rx, yfact=ry, origin=(0, 0))
     paths, normalized_paths, first_paths, moves = [], [], [], []
     issues = []
+    collapsed_rings = []
     for lane, expanded in enumerate(_contours(first_world, lanes, s.contour_offset)):
         progress(20 + int(40 * lane / lanes), f'Generating contour {lane + 1} of {lanes}')
         # Offsets and simplification are in physical millimeters after elliptical
@@ -266,15 +302,14 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
         for ring in rings:
             coords = _rounded_ring_coordinates(ring)
             if len(coords) < 4:
-                issues.append('An isolation contour collapsed at export precision.')
+                collapsed_rings.append(LineString(ring.coords))
                 continue
-            line = LineString(coords)
-            norm_line = scale(line, xfact=1/rx, yfact=1/ry, origin=(0, 0))
-            if _clearance_violation(norm_line, copper_index, clearance):
+            coords, line, norm_line, copper_bad, bounds_bad = _optimized_path(
+                coords, s.path_tolerance, rx, ry, copper_index, clearance, board)
+            if copper_bad:
                 issues.append('A rounded path is too close to protected copper.')
             # Exact bounds for a segment swept with an axis-aligned ellipse.
-            x0, y0, x1, y1 = line.bounds
-            if not board.covers(box(x0-rx, y0-ry, x1+rx, y1+ry)):
+            if bounds_bad:
                 issues.append('An isolation burn footprint exceeds board bounds; increase the board margin or reduce contour count/offset.')
             paths.append(line)
             normalized_paths.append(norm_line)
@@ -305,6 +340,10 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
     warnings = ()
     if not inaccessible.is_empty or topology_changed:
         warnings = ('Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.',)
+    if collapsed_rings:
+        warnings += (f'{len(collapsed_rings)} isolation contour(s) collapsed at export precision '
+                     '(0.0001 mm) and were skipped. Review the marked locations.',)
+        inaccessible = unary_union([inaccessible, *collapsed_rings])
     job = MotionJob(machine, tuple(moves), s.passes)
     geometry_issues = tuple(dict.fromkeys(issues))
     progress(75, 'Validating isolation paths')
