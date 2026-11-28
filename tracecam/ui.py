@@ -12,13 +12,13 @@ import sys
 import tempfile
 from time import perf_counter
 
-from PySide6.QtCore import QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPalette, QPen, QTransform
+from PySide6.QtCore import QEvent, QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QTransform
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGraphicsScene,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGraphicsScene,
     QGraphicsItem, QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QProgressBar, QPushButton,
-    QScrollArea, QSplitter, QTabWidget, QVBoxLayout, QWidget,
+    QListWidgetItem, QMainWindow, QMenuBar, QProgressBar, QPushButton,
+    QScrollArea, QSplitter, QSplitterHandle, QToolButton, QVBoxLayout, QWidget,
 )
 from shapely.affinity import scale
 from shapely.geometry import LineString, box
@@ -613,6 +613,84 @@ class Worker(QRunnable):
             self.signals.finished.emit(self.revision, None, str(error))
 
 
+class WorkspaceMenuBar(QMenuBar):
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.actionAt(event.position().toPoint()) is None:
+            handle = self.window().windowHandle()
+            if handle is not None:
+                handle.startSystemMove()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.actionAt(event.position().toPoint()) is None:
+            self.window().toggle_maximized()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
+class SettingsSplitterHandle(QSplitterHandle):
+    def __init__(self, orientation, parent):
+        super().__init__(orientation, parent)
+        self.setCursor(Qt.CursorShape.SplitHCursor)
+        self.setAccessibleName('Resize side panel')
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor('#64748b'))
+        for offset in (-5, 0, 5):
+            painter.drawEllipse(QPointF(self.width() / 2, self.height() / 2 + offset), 1.25, 1.25)
+
+
+class SettingsSplitter(QSplitter):
+    def __init__(self):
+        super().__init__(Qt.Orientation.Horizontal)
+        self.setHandleWidth(6)
+        self.setChildrenCollapsible(False)
+
+    def createHandle(self):
+        return SettingsSplitterHandle(self.orientation(), self)
+
+
+class OperationSelector(QWidget):
+    currentIndexChanged = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('operationSelector')
+        self.setAccessibleName('Operation')
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.group = QButtonGroup(self)
+        for index, name in enumerate(('Isolation', 'Calibration')):
+            button = QPushButton(name)
+            button.setObjectName('operation' + name)
+            button.setCheckable(True)
+            self.group.addButton(button, index)
+            layout.addWidget(button, 1)
+        self.group.button(0).setChecked(True)
+        self.group.idToggled.connect(self._selection_changed)
+
+    def _selection_changed(self, index, checked):
+        if checked:
+            self.currentIndexChanged.emit(index)
+
+    def currentText(self):
+        return self.group.checkedButton().text()
+
+    def setCurrentText(self, text):
+        for button in self.group.buttons():
+            if button.text() == text:
+                button.setChecked(True)
+                return
+
+
 class BoardView(QGraphicsView):
     position = Signal(str)
     backend_changed = Signal(str)
@@ -635,6 +713,7 @@ class BoardView(QGraphicsView):
         self.gpu_enabled = False
         self.last_display = None
         self.backend_message = 'CPU preview'
+        self.coordinate_text = 'X —   Y — mm'
         if os.environ.get('TRACECAM_RENDERER', 'auto') != 'cpu' and QApplication.platformName() not in ('offscreen', 'minimal'):
             try:
                 from .gpu import GPUViewport
@@ -644,9 +723,8 @@ class BoardView(QGraphicsView):
                 self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
                 self.gpu_enabled = True
                 self.backend_message = 'GPU preview'
-            except (ImportError, RuntimeError) as error:
+            except (ImportError, RuntimeError):
                 self.backend_message = 'CPU preview (GPU unavailable)'
-                self.setToolTip(str(error))
         self.viewport().setMouseTracking(True)
         self.viewport().setCursor(Qt.CursorShape.CrossCursor)
 
@@ -671,7 +749,6 @@ class BoardView(QGraphicsView):
         self.viewport().setMouseTracking(True)
         self.viewport().setCursor(Qt.CursorShape.CrossCursor)
         self.backend_message = 'CPU preview (GPU unavailable)'
-        self.setToolTip(reason)
         self.backend_changed.emit(f'GPU unavailable: {reason}')
         if self.last_display:
             result, visible = self.last_display
@@ -722,6 +799,8 @@ class BoardView(QGraphicsView):
         painter.save()
         painter.resetTransform()
         painter.setPen(QColor('#506176'))
+        painter.drawText(12, self.viewport().height() - 12 - painter.fontMetrics().height() - 4,
+                         self.coordinate_text)
         painter.drawText(12, self.viewport().height() - 12,
                          f'Grid: {self.grid_spacing():g} mm • {self.backend_message}')
         painter.restore()
@@ -751,7 +830,9 @@ class BoardView(QGraphicsView):
 
     def update_coordinates(self, cursor):
         p = self.mapToScene(cursor)
-        self.position.emit(f'X {p.x():.4f}   Y {-p.y():.4f} mm')
+        self.coordinate_text = f'X {p.x():.4f}   Y {-p.y():.4f} mm'
+        self.position.emit(self.coordinate_text)
+        self.viewport().update()
 
     def mouseMoveEvent(self, event):
         self.expand_pan_area()
@@ -837,6 +918,10 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('TraceCAM — PCB laser workspace')
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setMouseTracking(True)
+        QApplication.instance().installEventFilter(self)
         self.resize(1280, 850)
         self.revision = 0
         self.result = None
@@ -868,14 +953,30 @@ class MainWindow(QMainWindow):
         self.setPalette(palette)
         self.setStyleSheet('''
             QWidget { font-size: 12px; color: #243247; background-color: #eef2f6; }
+            QMenuBar { background: #292c2f; color: #f1f3f5; border: none; }
+            QMenuBar::item { background: transparent; color: #f1f3f5; padding: 8px 16px; }
+            QMenuBar::item:selected { background: #414549; }
+            QMenu { background: #ffffff; border: 1px solid #cbd5e1; padding: 4px; }
+            QMenu::item { padding: 7px 24px; }
+            QMenu::item:selected { background: #e1f3eb; color: #177c56; }
+            QWidget#windowControls { background: transparent; }
             QLabel { color: #243247; background: transparent; }
             QWidget#settingsPanel, QWidget#settingsViewport { background: #f8fafc; }
             QPushButton { background: #ffffff; color: #334155; border: 1px solid #cbd5e1;
-                border-radius: 5px; padding: 7px 12px; }
+                border-radius: 0; padding: 7px 12px; }
+            QToolButton { border-radius: 0; }
             QPushButton:hover { background: #e8f2f1; border-color: #6a9c96; }
             QPushButton:pressed { background: #d5eeea; }
             QPushButton:focus { border: 1px solid #0f766e; }
             QPushButton:disabled { background: #e8edf2; color: #94a3b8; border-color: #d8e0e8; }
+            QWidget#operationSelector QPushButton { padding: 7px 12px; border: none;
+                border-bottom: 3px solid transparent; border-radius: 0; background: #e6e9ec; }
+            QPushButton#operationIsolation { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+            QPushButton#operationCalibration { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+            QWidget#operationSelector QPushButton:checked { background: #ffffff; color: #16845b;
+                border-bottom: 3px solid #18a66c; font-weight: bold; }
+            QWidget#operationSelector QPushButton:hover { background: #f2f5f4; }
+            QWidget#operationSelector QPushButton:focus { border-top: 1px solid #18a66c; }
             QPushButton#generate { background: #0f766e; color: #ffffff;
                 border-color: #0f766e; font-weight: bold; padding: 11px; }
             QPushButton#generate:hover { background: #115e59; }
@@ -885,11 +986,11 @@ class MainWindow(QMainWindow):
                 border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px; }
             QLineEdit:focus, QComboBox:focus { border: 1px solid #0f766e; }
             QLineEdit:disabled, QComboBox:disabled { background: #e8edf2; color: #94a3b8; }
-            QTabWidget::pane { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; }
-            QTabBar::tab { background: #e2e8f0; color: #475569; padding: 8px 12px;
-                border-bottom: 2px solid transparent; }
-            QTabBar::tab:selected { background: #ffffff; color: #115e59; border-bottom-color: #0f766e; }
-            QTabBar::tab:disabled { color: #94a3b8; }
+            QToolButton#machineToggle { background: #e2e8f0; border: none;
+                border-radius: 0; padding: 8px; font-weight: bold; }
+            QToolButton#machineToggle:hover { background: #d5eeea; }
+            QToolButton#machineToggle:focus { border: 1px solid #0f766e; }
+            QLabel#operationHeading { color: #115e59; font-weight: bold; padding: 8px; }
             QScrollArea { border: none; background: #f8fafc; }
             QGraphicsView, QListWidget { background: #ffffff; color: #243247;
                 border: 1px solid #cbd5e1; border-radius: 4px; }
@@ -902,32 +1003,74 @@ class MainWindow(QMainWindow):
             QProgressBar::chunk { background: #0f766e; }
             QToolTip { background: #243247; color: #ffffff; border: none; padding: 5px; }
         ''')
+        self.setMenuBar(WorkspaceMenuBar(self))
+        self.menuBar().setNativeMenuBar(False)
+        self.window_controls = QWidget(self.menuBar())
+        self.window_controls.setObjectName('windowControls')
+        controls_layout = QHBoxLayout(self.window_controls)
+        controls_layout.setContentsMargins(0, 0, 0, 0)
+        controls_layout.setSpacing(0)
+        for name, icon, action in (
+            ('Minimize', 'window-minimize.svg', self.showMinimized),
+            ('Maximize or restore', 'window-maximize.svg', self.toggle_maximized),
+            ('Close', 'window-close.svg', self.close),
+        ):
+            button = QToolButton()
+            button.setAccessibleName(name)
+            button.setIcon(QIcon(str(Path(__file__).parent / 'assets' / icon)))
+            button.setFixedSize(36, 32)
+            hover_color = '#c42b35' if name == 'Close' else '#414549'
+            button.setStyleSheet('QToolButton { background: transparent; border: none; } '
+                                f'QToolButton:hover {{ background: {hover_color}; }}')
+            button.clicked.connect(action)
+            controls_layout.addWidget(button)
+        self.menuBar().setCornerWidget(self.window_controls, Qt.Corner.TopRightCorner)
+        file_menu = self.menuBar().addMenu('&File')
+        open_project_action = file_menu.addAction('&Open Project…', self.open_project)
+        open_project_action.setShortcut(QKeySequence.StandardKey.Open)
+        save_project_action = file_menu.addAction('&Save Project…', self.save_project)
+        save_project_action.setShortcut(QKeySequence.StandardKey.Save)
+        file_menu.addSeparator()
+        file_menu.addAction('Open &Gerber…', self.open_gerber)
+        file_menu.addSeparator()
+        file_menu.addAction('&Load settings…', self.load_settings)
+        file_menu.addAction('Save se&ttings…', self.save_settings)
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
-        toolbar = QHBoxLayout()
-        for text, action in [('Open Project…', self.open_project), ('Save Project…', self.save_project),
-                             ('Open Gerber…', self.open_gerber), ('Load settings…', self.load_settings),
-                             ('Save settings…', self.save_settings)]:
-            button = QPushButton(text)
-            button.clicked.connect(action)
-            toolbar.addWidget(button)
-        self.mode = QComboBox()
-        self.mode.addItems(['Isolation', 'Calibration'])
+        layout.setContentsMargins(0, 4, 9, 9)
+        self.mode = OperationSelector()
         self.mode.currentIndexChanged.connect(self.mode_changed)
-        toolbar.addStretch()
-        toolbar.addWidget(QLabel('Operation'))
-        toolbar.addWidget(self.mode)
-        layout.addLayout(toolbar)
         self.source = QLineEdit(root)
         self.source.hide()
         self.source.textChanged.connect(self.invalidate)
-        split = QSplitter()
+        split = SettingsSplitter()
         layout.addWidget(split, 1)
         left = QWidget()
+        left.setMinimumWidth(300)
         left_layout = QVBoxLayout(left)
-        self.tabs = QTabWidget()
+        left_layout.setContentsMargins(0, 0, 2, 9)
+        left_layout.addWidget(self.mode)
+        settings_scroll = QScrollArea()
+        settings_scroll.viewport().setObjectName('settingsViewport')
+        settings_scroll.setWidgetResizable(True)
+        settings_content = QWidget()
+        settings_content.setObjectName('settingsPanel')
+        settings_layout = QVBoxLayout(settings_content)
+        settings_layout.setContentsMargins(0, 0, 0, 0)
+        self.machine_toggle = QToolButton()
+        self.machine_toggle.setObjectName('machineToggle')
+        self.machine_toggle.setText('Machine settings')
+        self.machine_toggle.setCheckable(True)
+        self.machine_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.machine_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        settings_layout.addWidget(self.machine_toggle)
+        self.settings_panels = {}
         for section, defaults in DEFAULTS.items():
+            if section == 'isolation':
+                self.operation_heading = QLabel('Isolation settings')
+                self.operation_heading.setObjectName('operationHeading')
+                settings_layout.addWidget(self.operation_heading)
             content = QWidget()
             content.setObjectName('settingsPanel')
             form = QFormLayout(content)
@@ -942,38 +1085,63 @@ class MainWindow(QMainWindow):
                     field.textChanged.connect(self.invalidate)
                 self.fields[section, key] = field
                 form.addRow(LABELS.get(key, key.replace('_', ' ').title()), field)
-            scroll = QScrollArea()
-            scroll.viewport().setObjectName('settingsViewport')
-            scroll.setWidgetResizable(True)
-            scroll.setWidget(content)
-            self.tabs.addTab(scroll, section.title())
-        left_layout.addWidget(self.tabs)
-        note = QLabel('Example values are not calibrated settings.\nOrigin places the lower-left artwork extent.\nContour offset is in mm; repetitions burn in place.')
-        note.setWordWrap(True)
-        left_layout.addWidget(note)
+            self.settings_panels[section] = content
+            settings_layout.addWidget(content)
+        self.settings_panels['machine'].hide()
+        self.machine_toggle.toggled.connect(self.settings_panels['machine'].setVisible)
+        self.machine_toggle.toggled.connect(lambda expanded: self.machine_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow))
+        settings_layout.addStretch()
+        settings_scroll.setWidget(settings_content)
+        left_layout.addWidget(settings_scroll, 1)
+        actions_layout = QVBoxLayout()
+        actions_layout.setContentsMargins(9, 0, 0, 0)
+        left_layout.addLayout(actions_layout)
         self.preview_button = QPushButton('Preview copper')
         self.preview_button.clicked.connect(lambda: self.start_generation('preview'))
         self.generate_button = QPushButton('Generate isolation')
         self.generate_button.clicked.connect(lambda: self.start_generation(self.mode.currentText().lower()))
         self.generate_button.setObjectName('generate')
-        left_layout.addWidget(self.preview_button)
-        left_layout.addWidget(self.generate_button)
+        actions_layout.addWidget(self.preview_button)
+        actions_layout.addWidget(self.generate_button)
         self.footprint_button = QPushButton('Calculate burn footprint')
         self.footprint_button.setEnabled(False)
         self.footprint_button.clicked.connect(self.calculate_footprint)
-        left_layout.addWidget(self.footprint_button)
+        actions_layout.addWidget(self.footprint_button)
         self.export_button = QPushButton('Export G-code…')
         self.export_button.setEnabled(False)
         self.export_button.clicked.connect(lambda: self.export_result(False))
         self.diagnostics_button = QPushButton('Save diagnostic preview…')
         self.diagnostics_button.setEnabled(False)
         self.diagnostics_button.clicked.connect(lambda: self.export_result(True))
-        left_layout.addWidget(self.export_button)
-        left_layout.addWidget(self.diagnostics_button)
+        actions_layout.addWidget(self.export_button)
+        actions_layout.addWidget(self.diagnostics_button)
         split.addWidget(left)
         right = QWidget()
         right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(2, 0, 2, 9)
         view_toolbar = QHBoxLayout()
+        fit = QPushButton('Fit')
+        fit.setFixedSize(44, 26)
+        fit.setStyleSheet('QPushButton { padding: 3px 8px; }')
+        fit.clicked.connect(lambda: self.view.fit())
+        view_toolbar.addWidget(fit)
+        view_toolbar.addStretch()
+        right_layout.addLayout(view_toolbar)
+        layers_panel = QWidget()
+        layers_panel.setMinimumWidth(220)
+        layers_layout = QVBoxLayout(layers_panel)
+        layers_layout.setContentsMargins(2, 0, 9, 9)
+        layers_heading = QLabel('Layers')
+        layers_heading.setStyleSheet('font-weight: bold; color: #115e59; padding: 6px 8px;')
+        layers_layout.addWidget(layers_heading)
+        layers_scroll = QScrollArea()
+        layers_scroll.setWidgetResizable(True)
+        layers_content = QWidget()
+        layers_content.setObjectName('settingsPanel')
+        layer_list = QVBoxLayout(layers_content)
+        layer_list.setContentsMargins(4, 4, 4, 4)
+        layer_list.setSpacing(2)
         self.checks = {}
         for name, color in COLORS.items():
             check = QCheckBox('Artwork' if name == 'Copper' else name)
@@ -990,24 +1158,21 @@ class MainWindow(QMainWindow):
             self.checks[name] = check
             layer_control = QWidget()
             layer_layout = QHBoxLayout(layer_control)
-            layer_layout.setContentsMargins(0, 0, 0, 0)
-            layer_layout.setSpacing(3)
+            layer_layout.setContentsMargins(6, 7, 6, 7)
+            layer_layout.setSpacing(8)
+            layer_control.setStyleSheet('background: #ffffff; border-radius: 3px;')
             swatch = QLabel()
-            swatch.setFixedSize(8, 8)
+            swatch.setFixedSize(12, 12)
             swatch.setStyleSheet(f'background: {color}; border-radius: 2px;')
             swatch.setToolTip(f'{name} preview color')
             layer_layout.addWidget(swatch)
             layer_layout.addWidget(check)
-            view_toolbar.addWidget(layer_control, 0, Qt.AlignmentFlag.AlignLeft)
-        fit = QPushButton('Fit')
-        fit.clicked.connect(lambda: self.view.fit())
-        view_toolbar.addWidget(fit)
-        right_layout.addLayout(view_toolbar)
+            layer_list.addWidget(layer_control)
+        layer_list.addStretch()
+        layers_scroll.setWidget(layers_content)
+        layers_layout.addWidget(layers_scroll, 1)
         self.view = BoardView()
         right_layout.addWidget(self.view, 1)
-        self.coordinates = QLabel('Scroll to zoom • Drag to pan • +X right, +Y up • no mirroring')
-        self.view.position.connect(self.coordinates.setText)
-        right_layout.addWidget(self.coordinates)
         self.summary = QLabel('Open a Gerber to begin. Calibration does not require a Gerber.')
         self.summary.setWordWrap(True)
         right_layout.addWidget(self.summary)
@@ -1015,10 +1180,14 @@ class MainWindow(QMainWindow):
         self.issues.setWordWrap(True)
         self.issues.setMaximumHeight(150)
         self.issues.currentItemChanged.connect(self.focus_issue)
-        right_layout.addWidget(QLabel('Diagnostics — select a location to zoom'))
         right_layout.addWidget(self.issues)
         split.addWidget(right)
-        split.setSizes([360, 920])
+        split.addWidget(layers_panel)
+        # Keep both sidebar widths stable; the preview absorbs window resizing.
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setStretchFactor(2, 0)
+        split.setSizes([360, 640, 280])
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.hide()
@@ -1069,10 +1238,11 @@ class MainWindow(QMainWindow):
 
     def mode_changed(self, *_):
         calibration = self.mode.currentText() == 'Calibration'
-        self.tabs.setTabEnabled(1, not calibration)
-        self.tabs.setTabEnabled(2, calibration)
-        self.tabs.setCurrentIndex(2 if calibration else 1)
+        self.settings_panels['isolation'].setVisible(not calibration)
+        self.settings_panels['calibration'].setVisible(calibration)
+        self.operation_heading.setText(self.mode.currentText() + ' settings')
         self.source.setEnabled(not calibration)
+        self.preview_button.setVisible(not calibration)
         self.preview_button.setEnabled(not calibration and not self.busy)
         self.generate_button.setText('Generate calibration' if calibration else 'Generate isolation')
         self.invalidate()
@@ -1412,6 +1582,59 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage('Operation failed. Adjust settings and try again.')
         self.issues.clear()
         self.issues.addItem(message)
+
+    def toggle_maximized(self):
+        self.showNormal() if self.isMaximized() else self.showMaximized()
+
+    def eventFilter(self, watched, event):
+        # With flush content, child widgets cover the frameless resize edges.
+        if (event.type() == QEvent.Type.MouseButtonPress
+                and isinstance(watched, QWidget) and watched.window() is self
+                and event.button() == Qt.MouseButton.LeftButton):
+            edges = self.resize_edges(self.mapFromGlobal(event.globalPosition().toPoint()))
+            if edges and self.windowHandle() and self.windowHandle().startSystemResize(edges):
+                return True
+        return super().eventFilter(watched, event)
+
+    def resize_edges(self, position):
+        edges = Qt.Edge(0)
+        if not self.isMaximized():
+            if position.x() < 5:
+                edges |= Qt.Edge.LeftEdge
+            elif position.x() >= self.width() - 5:
+                edges |= Qt.Edge.RightEdge
+            if position.y() < 5:
+                edges |= Qt.Edge.TopEdge
+            elif position.y() >= self.height() - 5:
+                edges |= Qt.Edge.BottomEdge
+        return edges
+
+    def mousePressEvent(self, event):
+        edges = self.resize_edges(event.position())
+        if event.button() == Qt.MouseButton.LeftButton and edges and self.windowHandle():
+            self.windowHandle().startSystemResize(edges)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        edges = self.resize_edges(event.position())
+        cursors = {
+            Qt.Edge.LeftEdge: Qt.CursorShape.SizeHorCursor,
+            Qt.Edge.RightEdge: Qt.CursorShape.SizeHorCursor,
+            Qt.Edge.TopEdge: Qt.CursorShape.SizeVerCursor,
+            Qt.Edge.BottomEdge: Qt.CursorShape.SizeVerCursor,
+            Qt.Edge.TopEdge | Qt.Edge.LeftEdge: Qt.CursorShape.SizeFDiagCursor,
+            Qt.Edge.BottomEdge | Qt.Edge.RightEdge: Qt.CursorShape.SizeFDiagCursor,
+            Qt.Edge.TopEdge | Qt.Edge.RightEdge: Qt.CursorShape.SizeBDiagCursor,
+            Qt.Edge.BottomEdge | Qt.Edge.LeftEdge: Qt.CursorShape.SizeBDiagCursor,
+        }
+        self.setCursor(cursors.get(edges, Qt.CursorShape.ArrowCursor))
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self.unsetCursor()
+        super().leaveEvent(event)
 
     def closeEvent(self, event):
         if self.busy:
