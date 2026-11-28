@@ -165,7 +165,7 @@ class GPUMeshTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock, patch
         from PySide6.QtGui import QTransform
-        from tracecam.gpu import GPUViewport, Mesh, ResourceCache, PreviewFrameBudget
+        from tracecam.gpu import GPUViewport, Mesh, TileResourceCache, PreviewFrameBudget
         now = [0.0]
         built = []
         painter = Mock()
@@ -174,7 +174,7 @@ class GPUMeshTests(unittest.TestCase):
             overview_error='', pending_overview=None, overview_deadline=None, overview_segments=0,
             frame_budget=PreviewFrameBudget(), frame_started=None, backdrops={}, pending_backdrop=None,
             devicePixelRatioF=lambda: 1, width=lambda: 1024, height=lambda: 256,
-            overviews=ResourceCache(48*1024*1024), render_stats={'overview_hits': 0},
+            overviews=TileResourceCache(256*1024*1024), render_stats={'overview_hits': 0},
             draw_overview_tile=Mock(), request_overview_update=Mock(), update=Mock())
         mesh = Mesh(b'', 0, (0, 0, 1024, 256), True)
         def build(*args):
@@ -228,8 +228,8 @@ class GPUMeshTests(unittest.TestCase):
         from PySide6.QtCore import QRectF
         from shapely.geometry import box
         from shapely.ops import unary_union
-        from tracecam.gpu import ResourceCache, cached_overview_fragments
-        cache = ResourceCache(100)
+        from tracecam.gpu import TileResourceCache, cached_overview_fragments
+        cache = TileResourceCache(100)
         base = ('exposure', 2, '#ff0000', 2, 1)
         older = ('exposure', 0, '#ff0000', 2, 1)
         closer = ('exposure', 1, '#ff0000', 2, 1)
@@ -253,8 +253,8 @@ class GPUMeshTests(unittest.TestCase):
 
     def test_protected_overview_survives_detail_eviction_and_fills_only_gaps(self):
         from PySide6.QtCore import QRectF
-        from tracecam.gpu import ResourceCache, cached_overview_fragments
-        detail, protected = ResourceCache(1), ResourceCache(16)
+        from tracecam.gpu import TileResourceCache, cached_overview_fragments
+        detail, protected = TileResourceCache(1), TileResourceCache(16)
         base = ('layer', 1, '#ff0000', 2, 1)
         coarse = ('layer', 0, '#ff0000', 2, 1)
         sharp = ('layer', 2, '#ff0000', 2, 1)
@@ -288,6 +288,96 @@ class GPUMeshTests(unittest.TestCase):
         cache.clear()
         self.assertEqual(set(disposed), {'first', 'second', 'third'})
         self.assertEqual(cache.bytes, 0)
+
+    def test_tile_index_tracks_replacement_eviction_and_clear(self):
+        from tracecam.gpu import TileResourceCache
+        cache = TileResourceCache(2)
+        base = ('layer', 0, 'red', 2, 1)
+        other = ('layer', 1, 'red', 2, 1)
+        style = ('layer', 'red', 2, 1)
+        cache.put((base, 0, 0), 'first', 1)
+        cache.put((base, 0, 0), 'replacement', 1)
+        self.assertEqual(cache.grids[style][0], {(0, 0)})
+        cache.put((other, 0, 0), 'other', 1)
+        self.assertFalse(cache.put((base, 9, 9), 'oversized', 3))
+        self.assertNotIn((9, 9), cache.grids[style][0])
+        cache.put((other, 1, 0), 'new', 1)
+        self.assertNotIn(0, cache.grids[style])
+        cache.clear()
+        self.assertEqual(cache.grids, {})
+        self.assertEqual(cache.bytes, 0)
+
+    def test_tile_lookup_handles_negative_edges_and_extreme_zoom_out(self):
+        from PySide6.QtCore import QRectF
+        from tracecam.gpu import TileResourceCache
+        cache = TileResourceCache(10)
+        base = ('layer', 0, 'red', 2, 1)
+        for column in (-2, -1, 0, 1):
+            cache.put((base, column, -1), column, 1)
+        self.assertEqual([entry[1] for entry in cache.overlapping(base, QRectF(-256, -256, 256, 256))], [-1])
+        self.assertEqual(list(cache.overlapping(base, QRectF())), [])
+        self.assertEqual(len(list(cache.overlapping(base, QRectF(-1e9, -1e9, 2e9, 2e9)))), 4)
+
+    def test_fallback_stops_after_nearest_level_covers_region(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import QRectF
+        from tracecam.gpu import TileResourceCache, cached_overview_fragments
+        cache, protected = TileResourceCache(10000), TileResourceCache(1)
+        target = ('layer', 2, 'red', 2, 1)
+        near = ('layer', 1, 'red', 2, 1)
+        far = ('layer', 0, 'red', 2, 1)
+        cache.put((near, 0, 0), 'near', 1)
+        for column in range(2000):
+            cache.put((far, column, 0), 'far', 1)
+        protected.put((far, 0, 0), 'board', 1)
+        order = list(cache.entries)
+        with patch.object(cache, 'overlapping', wraps=cache.overlapping) as lookup, \
+                patch.object(protected, 'overlapping', side_effect=AssertionError('Unneeded backdrop lookup')):
+            fragments = cached_overview_fragments(cache, target, QRectF(0, 0, 100, 100), protected)
+        self.assertEqual([f[0] for f in fragments], ['near'])
+        lookup.assert_called_once()
+        self.assertEqual(lookup.call_args.args[0], near)
+        self.assertEqual(list(cache.entries), order[1:]+order[:1])
+
+    def test_indexed_fallback_matches_exhaustive_coverage(self):
+        import random
+        from PySide6.QtCore import QRectF
+        from shapely.geometry import box
+        from shapely.ops import unary_union
+        from tracecam.gpu import TileResourceCache, cached_overview_fragments
+        rng = random.Random(7)
+        cache, protected = TileResourceCache(1000), TileResourceCache(1000)
+        target = ('layer', 2, 'red', 2, 1)
+        for source, buckets in ((cache, (-2, 0, 1, 3, 4)), (protected, (-3,))):
+            for bucket in buckets:
+                for row in range(-3, 4):
+                    for column in range(-3, 4):
+                        if rng.random() < .6:
+                            base = ('layer', bucket, 'red', 2, 1)
+                            key = (base, column, row)
+                            source.put(key, key, 1)
+        rect = QRectF(-350, -220, 730, 480)
+        expected, covered = {}, box(0, 0, 0, 0)
+        candidates = []
+        for source, is_protected in ((cache, False), (protected, True)):
+            for key, bitmap in source.items():
+                base, column, row = key
+                size = 256/1.25**base[1]
+                shape = box(column*size, row*size, (column+1)*size, (row+1)*size)
+                candidates.append((float('inf') if is_protected else abs(base[1]-2), -base[1], bitmap, shape))
+        for _, _, bitmap, shape in sorted(candidates, key=lambda c: c[:2]):
+            region = shape.intersection(box(rect.left(), rect.top(), rect.right(), rect.bottom())).difference(covered)
+            if region.area:
+                expected[bitmap] = region
+                covered = covered.union(region)
+        actual = {}
+        fragments = cached_overview_fragments(cache, target, rect, protected)
+        for bitmap, _, _, region in fragments:
+            actual.setdefault(bitmap, []).append(box(region.left(), region.top(), region.right(), region.bottom()))
+        self.assertEqual(actual.keys(), expected.keys())
+        for bitmap, regions in actual.items():
+            self.assertLess(unary_union(regions).symmetric_difference(expected[bitmap]).area, 1e-7)
+        self.assertAlmostEqual(sum(r.width()*r.height() for _, _, _, r in fragments), covered.area)
 
     def test_gpu_preparation_keeps_exports_and_diagnostics_identical(self):
         config = json.loads((ROOT / 'examples/isolation.json').read_text())

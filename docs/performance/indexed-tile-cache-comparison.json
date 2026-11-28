@@ -1,0 +1,1261 @@
+{
+  "hardware": "AMD Radeon RX 6750 XT (current computer)",
+  "baseline": {
+    "project": "examples\\tracecam teste project.tracecam",
+    "summary": "500 contour levels \u2022 32829 loops \u2022 6,108,041 movements",
+    "overview_px": 1024,
+    "visible": {
+      "Board": true,
+      "Copper": true,
+      "Outlines": true,
+      "Burn footprint": true,
+      "Exposure": true,
+      "Travel": false,
+      "Problems": true
+    },
+    "renderer": "AMD Radeon RX 6750 XT",
+    "viewport": [
+      1352,
+      965,
+      1.1041666666666667
+    ],
+    "method": "Saved project geometry; separate native window, paint plus glFinish; excludes compositor/input latency.",
+    "cases": [
+      {
+        "step": 0,
+        "zoom": 1.0,
+        "settle_ms": 1172.7610999996614,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 246,
+            "median_ms": 0.04290000015316764,
+            "p95_ms": 0.06310000026132911,
+            "max_ms": 0.20459999996091938,
+            "total_ms": 10.437900000397349
+          },
+          "build_overview_tile": {
+            "samples": 135,
+            "median_ms": 6.049800000255345,
+            "p95_ms": 12.244300000020303,
+            "max_ms": 12.72659999995085,
+            "total_ms": 880.786600002466
+          },
+          "paint": {
+            "samples": 82,
+            "median_ms": 14.590050000151678,
+            "p95_ms": 15.679699999964214,
+            "max_ms": 17.159199999696284,
+            "total_ms": 1100.892199991904
+          }
+        },
+        "tiles_built": 61,
+        "warm": {
+          "draw_meshes": {
+            "samples": 60,
+            "median_ms": 0.04765000039697043,
+            "p95_ms": 0.07540000024164328,
+            "max_ms": 0.0804999999672873,
+            "total_ms": 2.8460000012273667
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 1.697749999948428,
+            "p95_ms": 1.9030000003112946,
+            "max_ms": 2.077800000733987,
+            "total_ms": 34.09610000016983
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 120,
+            "median_ms": 0.04570000010062358,
+            "p95_ms": 0.07370000002993038,
+            "max_ms": 0.09549999958835542,
+            "total_ms": 5.639499998324027
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 1.6138999999384396,
+            "p95_ms": 1.7995999996855971,
+            "max_ms": 2.255200000035984,
+            "total_ms": 65.30060000568483
+          }
+        },
+        "cache_mib": 9.283447265625,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 2,
+        "zoom": 1.5625,
+        "settle_ms": 609.9418999992849,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 129,
+            "median_ms": 0.043399999412940815,
+            "p95_ms": 0.0638999999864609,
+            "max_ms": 0.08710000020073494,
+            "total_ms": 5.56859999687731
+          },
+          "build_overview_tile": {
+            "samples": 75,
+            "median_ms": 4.607699999723991,
+            "p95_ms": 9.955800000170711,
+            "max_ms": 11.643800000456395,
+            "total_ms": 395.2454999998736
+          },
+          "paint": {
+            "samples": 43,
+            "median_ms": 14.400299999579147,
+            "p95_ms": 15.787299999828974,
+            "max_ms": 20.18000000043685,
+            "total_ms": 576.7778999997972
+          }
+        },
+        "tiles_built": 42,
+        "warm": {
+          "draw_meshes": {
+            "samples": 60,
+            "median_ms": 0.05520000058822916,
+            "p95_ms": 0.09219999992637895,
+            "max_ms": 0.10909999946306925,
+            "total_ms": 3.2550999994782615
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 1.8812500002240995,
+            "p95_ms": 2.5158999997074716,
+            "max_ms": 2.5561000002198853,
+            "total_ms": 39.44899999987683
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 120,
+            "median_ms": 0.0478500001008797,
+            "p95_ms": 0.07610000011482043,
+            "max_ms": 0.08150000030582305,
+            "total_ms": 5.56100000267179
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 1.7285499998251908,
+            "p95_ms": 1.920899999277026,
+            "max_ms": 2.0525999998426414,
+            "total_ms": 70.09859999925538
+          }
+        },
+        "cache_mib": 20.1141357421875,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 4,
+        "zoom": 2.44140625,
+        "settle_ms": 527.3012999996354,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 117,
+            "median_ms": 0.044800000068789814,
+            "p95_ms": 0.08239999988290947,
+            "max_ms": 0.09199999931297498,
+            "total_ms": 5.385599998589896
+          },
+          "build_overview_tile": {
+            "samples": 80,
+            "median_ms": 2.7783000000454194,
+            "p95_ms": 7.884999999987485,
+            "max_ms": 9.730599999784317,
+            "total_ms": 269.1346999945381
+          },
+          "paint": {
+            "samples": 39,
+            "median_ms": 13.51989999966463,
+            "p95_ms": 16.313799999807088,
+            "max_ms": 22.700800000166055,
+            "total_ms": 489.4847999994454
+          }
+        },
+        "tiles_built": 48,
+        "warm": {
+          "draw_meshes": {
+            "samples": 60,
+            "median_ms": 0.05419999979494605,
+            "p95_ms": 0.07590000041091116,
+            "max_ms": 0.08729999990464421,
+            "total_ms": 3.196200002093974
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 1.85094999960711,
+            "p95_ms": 2.105499999743188,
+            "max_ms": 2.3124999997889972,
+            "total_ms": 37.52199999962613
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 120,
+            "median_ms": 0.0525000000379805,
+            "p95_ms": 0.07759999971312936,
+            "max_ms": 0.15729999995528487,
+            "total_ms": 6.262900001274829
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 1.7972499995266844,
+            "p95_ms": 3.385899999557296,
+            "max_ms": 12.885799999821757,
+            "total_ms": 92.05459999793675
+          },
+          "build_overview_tile": {
+            "samples": 7,
+            "median_ms": 2.362899999752699,
+            "p95_ms": 3.556399999979476,
+            "max_ms": 3.556399999979476,
+            "total_ms": 16.537100001187355
+          }
+        },
+        "cache_mib": 34.039306640625,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 6,
+        "zoom": 3.814697265625,
+        "settle_ms": 484.78960000011284,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 117,
+            "median_ms": 0.04340000032243552,
+            "p95_ms": 0.0822000001790002,
+            "max_ms": 0.1171000003523659,
+            "total_ms": 5.2660000046671485
+          },
+          "build_overview_tile": {
+            "samples": 76,
+            "median_ms": 1.9069999998464482,
+            "p95_ms": 3.9243000001079054,
+            "max_ms": 4.218500000206404,
+            "total_ms": 145.4102999978204
+          },
+          "paint": {
+            "samples": 39,
+            "median_ms": 12.293599999793514,
+            "p95_ms": 17.326999999568216,
+            "max_ms": 23.865699999987555,
+            "total_ms": 449.89979999809293
+          }
+        },
+        "tiles_built": 48,
+        "warm": {
+          "draw_meshes": {
+            "samples": 60,
+            "median_ms": 0.04070000022693421,
+            "p95_ms": 0.059699999837903306,
+            "max_ms": 0.07710000045335619,
+            "total_ms": 2.5270000060118036
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 1.8693499996516039,
+            "p95_ms": 2.074299999549112,
+            "max_ms": 2.326899999388843,
+            "total_ms": 37.79039999881206
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 120,
+            "median_ms": 0.04935000015393598,
+            "p95_ms": 0.07379999988188501,
+            "max_ms": 0.1145999995060265,
+            "total_ms": 5.578300000706804
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 1.8292499999006395,
+            "p95_ms": 8.78130000000965,
+            "max_ms": 9.768400000211841,
+            "total_ms": 101.08559999844147
+          },
+          "build_overview_tile": {
+            "samples": 10,
+            "median_ms": 2.5000999999065243,
+            "p95_ms": 5.091500000162341,
+            "max_ms": 5.091500000162341,
+            "total_ms": 25.056899999981397
+          }
+        },
+        "cache_mib": 48.480224609375,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 8,
+        "zoom": 5.9604644775390625,
+        "settle_ms": 745.475499999884,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 162,
+            "median_ms": 0.042499999835854396,
+            "p95_ms": 0.0729000003047986,
+            "max_ms": 0.08520000028511276,
+            "total_ms": 6.92029999299848
+          },
+          "build_overview_tile": {
+            "samples": 79,
+            "median_ms": 1.2950999998793122,
+            "p95_ms": 2.259399999275047,
+            "max_ms": 3.5480000005918555,
+            "total_ms": 108.19889999947918
+          },
+          "paint": {
+            "samples": 54,
+            "median_ms": 14.508799999930488,
+            "p95_ms": 17.414700000699668,
+            "max_ms": 23.010400000202935,
+            "total_ms": 704.4849000021713
+          }
+        },
+        "tiles_built": 48,
+        "warm": {
+          "draw_meshes": {
+            "samples": 60,
+            "median_ms": 0.05069999997431296,
+            "p95_ms": 0.0718000001143082,
+            "max_ms": 0.08410000009462237,
+            "total_ms": 2.829199998814147
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 1.6944499998317042,
+            "p95_ms": 1.9303000008221716,
+            "max_ms": 1.9695000000865548,
+            "total_ms": 34.48860000116838
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 120,
+            "median_ms": 0.04799999987881165,
+            "p95_ms": 0.06490000032499665,
+            "max_ms": 0.08019999950192869,
+            "total_ms": 5.552299991904874
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 1.67734999968161,
+            "p95_ms": 7.971699999870907,
+            "max_ms": 8.38949999979377,
+            "total_ms": 94.29639999780193
+          },
+          "build_overview_tile": {
+            "samples": 13,
+            "median_ms": 1.7443999995521153,
+            "p95_ms": 2.7753000003940542,
+            "max_ms": 2.7753000003940542,
+            "total_ms": 23.92169999620819
+          }
+        },
+        "cache_mib": 63.95263671875,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 10,
+        "zoom": 9.313225746154785,
+        "settle_ms": 23.514000000432134,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 16,
+            "median_ms": 0.043000000459869625,
+            "p95_ms": 0.8506000003762892,
+            "max_ms": 0.8506000003762892,
+            "total_ms": 3.6390999994182494
+          },
+          "paint": {
+            "samples": 4,
+            "median_ms": 4.5437500002663,
+            "p95_ms": 4.7362999994220445,
+            "max_ms": 4.7362999994220445,
+            "total_ms": 18.343199999435456
+          }
+        },
+        "tiles_built": 0,
+        "warm": {
+          "draw_meshes": {
+            "samples": 80,
+            "median_ms": 0.042549999761831714,
+            "p95_ms": 0.9624999993320671,
+            "max_ms": 1.0707999999794993,
+            "total_ms": 20.016699997540854
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 4.636899999695743,
+            "p95_ms": 5.609400000139431,
+            "max_ms": 6.764199999452103,
+            "total_ms": 99.24820000014734
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 160,
+            "median_ms": 0.048549999519309495,
+            "p95_ms": 0.8645999996588216,
+            "max_ms": 1.2526000000434578,
+            "total_ms": 37.63139999773557
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 4.60960000009436,
+            "p95_ms": 5.418800000370538,
+            "max_ms": 5.630000000564905,
+            "total_ms": 187.8487000030873
+          }
+        },
+        "cache_mib": 63.95263671875,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 12,
+        "zoom": 14.551915228366852,
+        "settle_ms": 26.252300000123796,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 16,
+            "median_ms": 0.04875000013271347,
+            "p95_ms": 0.5606000004263478,
+            "max_ms": 0.5606000004263478,
+            "total_ms": 2.6405000025988556
+          },
+          "paint": {
+            "samples": 4,
+            "median_ms": 3.389749999769265,
+            "p95_ms": 3.4718999995675404,
+            "max_ms": 3.4718999995675404,
+            "total_ms": 13.5997999987012
+          }
+        },
+        "tiles_built": 0,
+        "warm": {
+          "draw_meshes": {
+            "samples": 80,
+            "median_ms": 0.05120000014358084,
+            "p95_ms": 0.5873999998584623,
+            "max_ms": 0.7794000002832036,
+            "total_ms": 13.345400001526286
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 3.464349999831029,
+            "p95_ms": 3.9838000002418994,
+            "max_ms": 4.085600000507839,
+            "total_ms": 69.92720000016561
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 160,
+            "median_ms": 0.051249999614810804,
+            "p95_ms": 0.5836999998791725,
+            "max_ms": 1.1186000001544016,
+            "total_ms": 27.072500008216593
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 3.451750000294851,
+            "p95_ms": 3.8988999995126505,
+            "max_ms": 4.489800000555988,
+            "total_ms": 140.26410000224132
+          }
+        },
+        "cache_mib": 63.95263671875,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 14,
+        "zoom": 22.737367544323206,
+        "settle_ms": 26.045999999951164,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 16,
+            "median_ms": 0.04305000038584694,
+            "p95_ms": 0.452199999926961,
+            "max_ms": 0.452199999926961,
+            "total_ms": 2.0530999991024146
+          },
+          "paint": {
+            "samples": 4,
+            "median_ms": 2.8898499999741034,
+            "p95_ms": 3.1263000000762986,
+            "max_ms": 3.1263000000762986,
+            "total_ms": 11.62449999992532
+          }
+        },
+        "tiles_built": 0,
+        "warm": {
+          "draw_meshes": {
+            "samples": 80,
+            "median_ms": 0.041650000184745295,
+            "p95_ms": 0.45260000024427427,
+            "max_ms": 0.5255999994915328,
+            "total_ms": 10.208000004240603
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 2.782649999971909,
+            "p95_ms": 3.374699999767472,
+            "max_ms": 3.7517000000661938,
+            "total_ms": 56.981199998517695
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 160,
+            "median_ms": 0.051449999773467425,
+            "p95_ms": 0.43089999962830916,
+            "max_ms": 0.5205999996178434,
+            "total_ms": 19.93220000349538
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 2.8538000001390174,
+            "p95_ms": 3.3167000001412816,
+            "max_ms": 3.440700000282959,
+            "total_ms": 116.64049999853887
+          }
+        },
+        "cache_mib": 63.95263671875,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      }
+    ],
+    "continuous_zoom": {
+      "draw_meshes": {
+        "samples": 84,
+        "median_ms": 0.044299999899521936,
+        "p95_ms": 0.5565000001297449,
+        "max_ms": 0.8658999995532213,
+        "total_ms": 7.304600001589279
+      },
+      "paint": {
+        "samples": 26,
+        "median_ms": 3.8164499997037638,
+        "p95_ms": 24.74919999986014,
+        "max_ms": 25.092299999414536,
+        "total_ms": 266.7453000012756
+      },
+      "build_overview_tile": {
+        "samples": 10,
+        "median_ms": 1.1399999998502608,
+        "p95_ms": 6.224899999324407,
+        "max_ms": 6.224899999324407,
+        "total_ms": 16.33029999811697
+      }
+    },
+    "instrumented_zoom": {
+      "draw_meshes": {
+        "samples": 84,
+        "median_ms": 0.059250000049360096,
+        "p95_ms": 0.9205000005749753,
+        "max_ms": 1.615900000615511,
+        "total_ms": 11.911500004316622
+      },
+      "paint": {
+        "samples": 26,
+        "median_ms": 4.464850000204024,
+        "p95_ms": 33.299499999884574,
+        "max_ms": 34.113199999410426,
+        "total_ms": 354.0614000003188
+      },
+      "build_overview_tile": {
+        "samples": 10,
+        "median_ms": 1.09660000043732,
+        "p95_ms": 1.5192999999271706,
+        "max_ms": 1.5192999999271706,
+        "total_ms": 11.873800001922064
+      }
+    }
+  },
+  "indexed": {
+    "project": "examples\\tracecam teste project.tracecam",
+    "summary": "500 contour levels \u2022 32829 loops \u2022 6,108,041 movements",
+    "overview_px": 1024,
+    "visible": {
+      "Board": true,
+      "Copper": true,
+      "Outlines": true,
+      "Burn footprint": true,
+      "Exposure": true,
+      "Travel": false,
+      "Problems": true
+    },
+    "renderer": "AMD Radeon RX 6750 XT",
+    "viewport": [
+      1352,
+      965,
+      1.1041666666666667
+    ],
+    "method": "Saved project geometry; separate native window, paint plus glFinish; excludes compositor/input latency.",
+    "cases": [
+      {
+        "step": 0,
+        "zoom": 1.0,
+        "settle_ms": 1413.823699999739,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 291,
+            "median_ms": 0.04549999994196696,
+            "p95_ms": 0.06880000000819564,
+            "max_ms": 0.2260999999634805,
+            "total_ms": 13.602100002572115
+          },
+          "build_overview_tile": {
+            "samples": 149,
+            "median_ms": 7.044500000120024,
+            "p95_ms": 12.43849999991653,
+            "max_ms": 13.046600000052422,
+            "total_ms": 1067.7085999968767
+          },
+          "paint": {
+            "samples": 97,
+            "median_ms": 14.551600000231701,
+            "p95_ms": 15.855599999667902,
+            "max_ms": 16.906799999560462,
+            "total_ms": 1316.474800002652
+          }
+        },
+        "tiles_built": 61,
+        "warm": {
+          "draw_meshes": {
+            "samples": 60,
+            "median_ms": 0.048349999815400224,
+            "p95_ms": 0.06949999988137279,
+            "max_ms": 0.07819999973435188,
+            "total_ms": 2.894400000513997
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 1.683300000422605,
+            "p95_ms": 1.986399999623245,
+            "max_ms": 2.149200000530982,
+            "total_ms": 34.689500000240514
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 120,
+            "median_ms": 0.04804999980478897,
+            "p95_ms": 0.06500000017695129,
+            "max_ms": 0.09680000039224979,
+            "total_ms": 5.657000001519918
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 1.6655000003993337,
+            "p95_ms": 1.8798000000970205,
+            "max_ms": 3.0311999998957617,
+            "total_ms": 69.15370000206167
+          }
+        },
+        "cache_mib": 9.283447265625,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 2,
+        "zoom": 1.5625,
+        "settle_ms": 589.0352000005805,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 123,
+            "median_ms": 0.04509999962465372,
+            "p95_ms": 0.06659999962721486,
+            "max_ms": 0.08539999998902204,
+            "total_ms": 5.575399999543151
+          },
+          "build_overview_tile": {
+            "samples": 76,
+            "median_ms": 4.5575999997709005,
+            "p95_ms": 11.257600000135426,
+            "max_ms": 12.252800000169373,
+            "total_ms": 429.32899999777874
+          },
+          "paint": {
+            "samples": 41,
+            "median_ms": 14.609800000471296,
+            "p95_ms": 15.461099999811267,
+            "max_ms": 16.999200000100245,
+            "total_ms": 549.3348999989394
+          }
+        },
+        "tiles_built": 42,
+        "warm": {
+          "draw_meshes": {
+            "samples": 60,
+            "median_ms": 0.0478500001008797,
+            "p95_ms": 0.06769999981770525,
+            "max_ms": 0.07720000030531082,
+            "total_ms": 2.8580000007423223
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 1.8276000000696513,
+            "p95_ms": 2.1042999997007428,
+            "max_ms": 2.2744999996575643,
+            "total_ms": 37.14859999672626
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 120,
+            "median_ms": 0.052800000048591755,
+            "p95_ms": 0.07879999975557439,
+            "max_ms": 0.15419999999721767,
+            "total_ms": 6.129800002781849
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 1.8135999998776242,
+            "p95_ms": 2.4174000000130036,
+            "max_ms": 2.5298999998994987,
+            "total_ms": 74.56080000247312
+          }
+        },
+        "cache_mib": 20.1141357421875,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 4,
+        "zoom": 2.44140625,
+        "settle_ms": 338.9067999996769,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 75,
+            "median_ms": 0.045200000386103056,
+            "p95_ms": 0.07340000047406647,
+            "max_ms": 0.09709999994811369,
+            "total_ms": 3.4917999992103432
+          },
+          "build_overview_tile": {
+            "samples": 66,
+            "median_ms": 3.047149999474641,
+            "p95_ms": 7.46290000006411,
+            "max_ms": 9.958499999811465,
+            "total_ms": 242.07490000026155
+          },
+          "paint": {
+            "samples": 25,
+            "median_ms": 14.560999999957858,
+            "p95_ms": 16.623299999992014,
+            "max_ms": 16.645100000459934,
+            "total_ms": 311.65510000209906
+          }
+        },
+        "tiles_built": 48,
+        "warm": {
+          "draw_meshes": {
+            "samples": 60,
+            "median_ms": 0.053899999784334796,
+            "p95_ms": 0.07640000058017904,
+            "max_ms": 0.08170000000973232,
+            "total_ms": 3.2023000003391644
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 1.8572000003587164,
+            "p95_ms": 2.197899999373476,
+            "max_ms": 2.2598999994443147,
+            "total_ms": 37.58600000037404
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 120,
+            "median_ms": 0.05134999992151279,
+            "p95_ms": 0.07649999952263897,
+            "max_ms": 0.1216000000567874,
+            "total_ms": 5.9356999954616185
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 1.7354000001432723,
+            "p95_ms": 2.2862999994686106,
+            "max_ms": 14.296999999714899,
+            "total_ms": 89.7367999978087
+          },
+          "build_overview_tile": {
+            "samples": 7,
+            "median_ms": 2.498199999536155,
+            "p95_ms": 3.9489999999204883,
+            "max_ms": 3.9489999999204883,
+            "total_ms": 18.73369999884744
+          }
+        },
+        "cache_mib": 34.039306640625,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 6,
+        "zoom": 3.814697265625,
+        "settle_ms": 200.02540000041336,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 51,
+            "median_ms": 0.04540000009001233,
+            "p95_ms": 0.0749000000723754,
+            "max_ms": 0.08030000026337802,
+            "total_ms": 2.2986000030869036
+          },
+          "build_overview_tile": {
+            "samples": 60,
+            "median_ms": 2.0595500000126776,
+            "p95_ms": 4.080900000190013,
+            "max_ms": 5.021899999519519,
+            "total_ms": 131.70700000046054
+          },
+          "paint": {
+            "samples": 17,
+            "median_ms": 13.499599999704515,
+            "p95_ms": 18.57419999942067,
+            "max_ms": 18.57419999942067,
+            "total_ms": 184.00439999913942
+          }
+        },
+        "tiles_built": 48,
+        "warm": {
+          "draw_meshes": {
+            "samples": 60,
+            "median_ms": 0.04514999955063104,
+            "p95_ms": 0.061499999901570845,
+            "max_ms": 0.08780000007391209,
+            "total_ms": 2.672299997357186
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 1.8644000001586392,
+            "p95_ms": 2.1643999998559593,
+            "max_ms": 2.427499999612337,
+            "total_ms": 38.29440000208706
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 120,
+            "median_ms": 0.05275000012261444,
+            "p95_ms": 0.0777000004745787,
+            "max_ms": 0.10179999935644446,
+            "total_ms": 6.059500006813323
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 1.8821999997271632,
+            "p95_ms": 9.792599999855156,
+            "max_ms": 14.116999999714608,
+            "total_ms": 108.60590000083903
+          },
+          "build_overview_tile": {
+            "samples": 11,
+            "median_ms": 2.914700000474113,
+            "p95_ms": 4.567599999973027,
+            "max_ms": 4.567599999973027,
+            "total_ms": 31.625100001292594
+          }
+        },
+        "cache_mib": 48.73809814453125,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 8,
+        "zoom": 5.9604644775390625,
+        "settle_ms": 157.4878000001263,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 39,
+            "median_ms": 0.04619999981514411,
+            "p95_ms": 0.07350000032602111,
+            "max_ms": 0.08950000028562499,
+            "total_ms": 1.8190999971920974
+          },
+          "build_overview_tile": {
+            "samples": 53,
+            "median_ms": 1.8648999994184123,
+            "p95_ms": 2.970900000036636,
+            "max_ms": 3.8334999999278807,
+            "total_ms": 100.0594999995883
+          },
+          "paint": {
+            "samples": 13,
+            "median_ms": 14.200200000232144,
+            "p95_ms": 17.477800000051502,
+            "max_ms": 17.477800000051502,
+            "total_ms": 139.9377999978242
+          }
+        },
+        "tiles_built": 48,
+        "warm": {
+          "draw_meshes": {
+            "samples": 60,
+            "median_ms": 0.05295000028127106,
+            "p95_ms": 0.06450000000768341,
+            "max_ms": 0.08280000020022271,
+            "total_ms": 2.879699999539298
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 1.713450000352168,
+            "p95_ms": 1.916700000037963,
+            "max_ms": 2.0199000000502565,
+            "total_ms": 34.72940000028757
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 120,
+            "median_ms": 0.051900000016757986,
+            "p95_ms": 0.07700000060140155,
+            "max_ms": 0.09169999975711107,
+            "total_ms": 5.937500000982254
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 1.7228500000783242,
+            "p95_ms": 4.6080000001893495,
+            "max_ms": 13.848000000507454,
+            "total_ms": 95.23100000205886
+          },
+          "build_overview_tile": {
+            "samples": 13,
+            "median_ms": 1.7625999998927,
+            "p95_ms": 3.203400000529655,
+            "max_ms": 3.203400000529655,
+            "total_ms": 24.633500001073116
+          }
+        },
+        "cache_mib": 64.21051025390625,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 10,
+        "zoom": 9.313225746154785,
+        "settle_ms": 25.16780000041763,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 16,
+            "median_ms": 0.045649999719898915,
+            "p95_ms": 1.4584000000468222,
+            "max_ms": 1.4584000000468222,
+            "total_ms": 4.803699997864896
+          },
+          "paint": {
+            "samples": 4,
+            "median_ms": 4.844549999688752,
+            "p95_ms": 5.498100000295381,
+            "max_ms": 5.498100000295381,
+            "total_ms": 19.768699999985984
+          }
+        },
+        "tiles_built": 0,
+        "warm": {
+          "draw_meshes": {
+            "samples": 80,
+            "median_ms": 0.05025000018576975,
+            "p95_ms": 0.9636999993745121,
+            "max_ms": 1.4836999998806277,
+            "total_ms": 21.059299998341885
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 4.7936000000845524,
+            "p95_ms": 5.4514999992534285,
+            "max_ms": 5.5932000004759175,
+            "total_ms": 97.15749999941181
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 160,
+            "median_ms": 0.04985000032320386,
+            "p95_ms": 1.0170000005018665,
+            "max_ms": 1.6591000003245426,
+            "total_ms": 41.996700006166066
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 4.715450000276178,
+            "p95_ms": 5.597000000307162,
+            "max_ms": 6.145999999716878,
+            "total_ms": 195.30789999771514
+          }
+        },
+        "cache_mib": 64.21051025390625,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 12,
+        "zoom": 14.551915228366852,
+        "settle_ms": 25.451800000155345,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 16,
+            "median_ms": 0.051249999614810804,
+            "p95_ms": 0.7992999999260064,
+            "max_ms": 0.7992999999260064,
+            "total_ms": 2.841399999852001
+          },
+          "paint": {
+            "samples": 4,
+            "median_ms": 3.480700000636716,
+            "p95_ms": 3.836800000499352,
+            "max_ms": 3.836800000499352,
+            "total_ms": 14.151600001241604
+          }
+        },
+        "tiles_built": 0,
+        "warm": {
+          "draw_meshes": {
+            "samples": 80,
+            "median_ms": 0.050600000122358324,
+            "p95_ms": 0.6617999997615698,
+            "max_ms": 0.7863999999244697,
+            "total_ms": 14.21499999560183
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 3.550200000518089,
+            "p95_ms": 4.4072000000596745,
+            "max_ms": 4.559599999993225,
+            "total_ms": 73.17590000275231
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 160,
+            "median_ms": 0.04514999955063104,
+            "p95_ms": 0.6269000004976988,
+            "max_ms": 0.9572999997544684,
+            "total_ms": 28.146399997240223
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 3.531000000293716,
+            "p95_ms": 3.9378000001306646,
+            "max_ms": 4.329000000325323,
+            "total_ms": 143.42870000200492
+          }
+        },
+        "cache_mib": 64.21051025390625,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      },
+      {
+        "step": 14,
+        "zoom": 22.737367544323206,
+        "settle_ms": 26.077800000166462,
+        "converged": true,
+        "cold": {
+          "draw_meshes": {
+            "samples": 16,
+            "median_ms": 0.05134999992151279,
+            "p95_ms": 0.47700000050099334,
+            "max_ms": 0.47700000050099334,
+            "total_ms": 2.031699998951808
+          },
+          "paint": {
+            "samples": 4,
+            "median_ms": 2.936099999715225,
+            "p95_ms": 3.048300000045856,
+            "max_ms": 3.048300000045856,
+            "total_ms": 11.739599999600614
+          }
+        },
+        "tiles_built": 0,
+        "warm": {
+          "draw_meshes": {
+            "samples": 80,
+            "median_ms": 0.05175000023882603,
+            "p95_ms": 0.45570000020234147,
+            "max_ms": 0.6331999993562931,
+            "total_ms": 10.574800002359552
+          },
+          "paint": {
+            "samples": 20,
+            "median_ms": 2.844300000106159,
+            "p95_ms": 2.982799999699637,
+            "max_ms": 3.3271000002059736,
+            "total_ms": 57.268000000476604
+          }
+        },
+        "pan": {
+          "draw_meshes": {
+            "samples": 160,
+            "median_ms": 0.05229999987932388,
+            "p95_ms": 0.43510000068636145,
+            "max_ms": 0.7075000003169407,
+            "total_ms": 20.51090000441036
+          },
+          "paint": {
+            "samples": 40,
+            "median_ms": 2.881699999761622,
+            "p95_ms": 3.42110000019602,
+            "max_ms": 3.654399999504676,
+            "total_ms": 117.4410000030548
+          }
+        },
+        "cache_mib": 64.21051025390625,
+        "backdrop_mib": 6.44683837890625,
+        "detail_levels": {
+          "Board": 0,
+          "Problems": 0,
+          "Exposure": 0,
+          "Travel": 0
+        }
+      }
+    ],
+    "continuous_zoom": {
+      "draw_meshes": {
+        "samples": 84,
+        "median_ms": 0.04450000005817856,
+        "p95_ms": 0.5713000000469037,
+        "max_ms": 0.8565000007365597,
+        "total_ms": 7.578400000966212
+      },
+      "paint": {
+        "samples": 26,
+        "median_ms": 4.172499999640422,
+        "p95_ms": 17.64129999992292,
+        "max_ms": 17.73330000014539,
+        "total_ms": 201.11259999976028
+      },
+      "build_overview_tile": {
+        "samples": 28,
+        "median_ms": 3.1695000002400775,
+        "p95_ms": 9.127400000579655,
+        "max_ms": 12.28850000006787,
+        "total_ms": 102.4437999994916
+      }
+    },
+    "instrumented_zoom": {
+      "draw_meshes": {
+        "samples": 84,
+        "median_ms": 0.06225000061022001,
+        "p95_ms": 1.3662000001204433,
+        "max_ms": 2.0491999994192156,
+        "total_ms": 14.545399998496578
+      },
+      "paint": {
+        "samples": 26,
+        "median_ms": 5.509350000011182,
+        "p95_ms": 17.82309999998688,
+        "max_ms": 18.662399999811896,
+        "total_ms": 208.4590999984357
+      },
+      "build_overview_tile": {
+        "samples": 23,
+        "median_ms": 2.4523000001863693,
+        "p95_ms": 6.436499999836087,
+        "max_ms": 7.0757000003141,
+        "total_ms": 66.98319999941305
+      }
+    }
+  }
+}
