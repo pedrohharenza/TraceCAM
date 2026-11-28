@@ -1,6 +1,48 @@
 TraceCAM preview rendering investigation
 ======================================
 
+Indexed fallback tile lookup (2026-11-27)
+---------------------------------------
+Tile image caches now index occupied cells by layer/style and zoom bucket.
+Fallback searches visit nearest zoom levels first, directly look up intersecting
+grid cells, and stop when coverage is complete. An occupied-cell scan bounded to
+one matching level avoids enumerating huge empty grids during extreme zoom-outs.
+The index follows insertion, replacement, LRU eviction and project clearing.
+Only images actually used for fallback are promoted in the LRU.
+
+Fresh same-computer comparison: AMD Radeon RX 6750 XT, 1352x965 logical viewport,
+DPR 1.10417, saved examples/tracecam teste project.tracecam (6,108,041 movements),
+saved layer visibility, 1024-pixel protected overview and 256 MiB detailed cache.
+These results are separate from earlier Intel benchmarks. Measurements replay
+saved geometry in a separate native window and include GPU completion, but not
+input/compositor latency. Timing samples are unprofiled; function diagnostics use
+a separate cProfile sweep. The optimized timing run followed completion of tests.
+
+Metric                              Before       Indexed
+Continuous zoom p95 paint           24.75 ms     17.64 ms
+Continuous zoom maximum paint       25.09 ms     17.73 ms
+Continuous zoom median paint         3.82 ms      4.17 ms
+3.81x tile settling                 485 ms       200 ms
+5.96x tile settling                 745 ms       157 ms
+Initial fit settling               1173 ms      1414 ms
+
+Fallback search cumulative time in the separate diagnostic sweep decreased
+from 248 ms (468 calls) to 43 ms (408 calls); faster lookup also allowed more tile
+construction to finish during that sweep. These are whole-workload measurements,
+not an isolated per-call speedup. Initial loading and already-cached redraws did
+not improve; the optimization targets missing-tile fallback during navigation.
+The tile image cache retained about 64 MiB in both runs.
+
+Validation: 117 unit tests pass, including randomized coverage equivalence,
+negative coordinates, exact grid edges, extreme zoom-outs, early termination,
+LRU behavior, replacement, eviction and clear. Raw before/after timing records:
+docs/performance/indexed-tile-cache-comparison.json.
+Reproduce with tools/profile_project_zoom.py PROJECT --overview 1024 --output FILE.
+The separate tools/validate_gpu.py native visual check failed on this machine
+at its initial thin-line pixel assertion (line 68), before tiled-cache checks.
+Repeating at a fixed Qt screen scale did not resolve it. Native visual validation
+is therefore incomplete; benchmark rendering reported no GL/overview errors.
+
 Conclusion
 ----------
 The primary bottleneck is rendering the antialiased burn-footprint polygon as

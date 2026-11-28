@@ -46,20 +46,72 @@ class ResourceCache:
         old = self.entries.pop(key, None)
         if old is not None:
             self.bytes -= old[1]
+            self._removed(key)
             self.dispose(old[0])
         while self.bytes + size > self.budget:
-            _, (evicted, count) = self.entries.popitem(last=False)
+            evicted_key, (evicted, count) = self.entries.popitem(last=False)
             self.bytes -= count
+            self._removed(evicted_key)
             self.dispose(evicted)
         self.entries[key] = value, size
         self.bytes += size
+        self._inserted(key)
         return True
 
+    def _inserted(self, key):
+        pass
+
+    def _removed(self, key):
+        pass
+
     def clear(self):
-        for value, _ in self.entries.values():
+        for key, (value, _) in self.entries.items():
+            self._removed(key)
             self.dispose(value)
         self.entries.clear()
         self.bytes = 0
+
+
+class TileResourceCache(ResourceCache):
+    """Image LRU indexed by style, zoom bucket and occupied grid cells."""
+    def __init__(self, budget):
+        super().__init__(budget)
+        self.grids = {}
+
+    def _inserted(self, key):
+        base, column, row = key
+        style = (base[0], *base[2:])
+        self.grids.setdefault(style, {}).setdefault(base[1], set()).add((column, row))
+
+    def _removed(self, key):
+        base, column, row = key
+        style = (base[0], *base[2:])
+        levels = self.grids[style]
+        levels[base[1]].remove((column, row))
+        if not levels[base[1]]:
+            del levels[base[1]]
+        if not levels:
+            del self.grids[style]
+
+    def overlapping(self, base, rect):
+        """Peek at intersecting cells without promoting unused images in the LRU."""
+        if rect.isEmpty():
+            return
+        cells = self.grids.get((base[0], *base[2:]), {}).get(base[1], ())
+        size = 256 / 1.25**base[1]
+        left, right = math.floor(rect.left()/size), math.ceil(rect.right()/size)
+        top, bottom = math.floor(rect.top()/size), math.ceil(rect.bottom()/size)
+        # Huge zoom-outs can span millions of empty fine-grid cells. In that
+        # case inspect only occupied cells of this matching style and level.
+        if (right-left)*(bottom-top) > len(cells):
+            coordinates = ((c, r) for c, r in cells if left <= c < right and top <= r < bottom)
+        else:
+            coordinates = ((c, r) for r in range(top, bottom) for c in range(left, right))
+        for column, row in coordinates:
+            key = base, column, row
+            entry = self.entries.get(key)
+            if entry is not None:
+                yield key, entry[0], QRectF(column*size, row*size, size, size)
 
 
 def _fill_parts(geometry, vertex_limit=4096, depth=0):
@@ -217,23 +269,25 @@ def overview_cells(rect, raster_scale):
 def cached_overview_fragments(cache, base_key, rect, backdrop=None):
     """Cover missing sharp tiles with nearest-scale images, without overlaps."""
     layer, bucket, color, width, dpr = base_key
-    candidates = []
+    levels = []
     for source, protected in ((cache, False), (backdrop, True)):
         if source is None:
             continue
-        for cache_key, bitmap in source.items():
-            base, column, row = cache_key
-            if base[0] != layer or base[2:] != (color, width, dpr) or (base[1] == bucket and not protected):
+        for candidate in source.grids.get((layer, color, width, dpr), {}):
+            if candidate == bucket and not protected:
                 continue
-            scale = 1.25**base[1]
-            size = 256/scale
-            bounds = QRectF(column*size, row*size, size, size)
-            if bounds.intersects(rect):
-                priority = math.inf if protected else abs(base[1]-bucket)
-                candidates.append((priority, -base[1], cache_key, bitmap, bounds, scale, source))
-    candidates.sort(key=lambda item: item[:2])
+            priority = math.inf if protected else abs(candidate-bucket)
+            levels.append((priority, -candidate, source))
+    levels.sort(key=lambda item: item[:2])
+    def candidates():
+        for _, negative_bucket, source in levels:
+            candidate = -negative_bucket
+            base = layer, candidate, color, width, dpr
+            # Fetch lazily: once coverage is complete no farther level is searched.
+            for key, bitmap, bounds in source.overlapping(base, rect):
+                yield key, bitmap, bounds, 1.25**candidate, source
     remaining, fragments = [rect], []
-    for _, _, cache_key, bitmap, bounds, scale, source in candidates:
+    for cache_key, bitmap, bounds, scale, source in candidates():
         uncovered = []
         used = False
         for area in remaining:
@@ -360,7 +414,7 @@ class GPUViewport(QOpenGLWidget):
         self.setUpdateBehavior(QOpenGLWidget.UpdateBehavior.PartialUpdate)
         self.programs = {}
         self.buffers = ResourceCache(128*1024*1024, lambda buffer: buffer.destroy())
-        self.overviews = ResourceCache(48*1024*1024)
+        self.overviews = TileResourceCache(256*1024*1024)
         # One fixed, board-wide low-resolution cache per solid line layer.
         # Kept separately so detailed zooms cannot evict this coverage.
         self.backdrops = {}
@@ -584,9 +638,9 @@ class GPUViewport(QOpenGLWidget):
             for old in list(self.backdrops):
                 if old[0] == key:
                     del self.backdrops[old]
-            backdrop = ResourceCache(16*260*260*4)
+            backdrop = TileResourceCache(64*260*260*4)
             self.backdrops[backdrop_key] = backdrop
-        overview_bucket = math.floor(math.log(512/max(x1-x0, y1-y0, 1e-12), 1.25))
+        overview_bucket = math.floor(math.log(1024/max(x1-x0, y1-y0, 1e-12), 1.25))
         overview_scale = 1.25**overview_bucket
         overview_margin = (width*dpr/2+2)/overview_scale
         overview_bounds = QRectF(x0, y0, x1-x0, y1-y0).adjusted(
