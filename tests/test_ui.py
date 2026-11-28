@@ -502,13 +502,13 @@ class DesktopTests(unittest.TestCase):
         for index, buttons in enumerate((Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton,
                                         Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton)):
             cursor = view.viewport().rect().center() + QPoint(index * 10, index * 5)
-            self.window.coordinates.clear()
+            view.coordinate_text = ''
             event = QMouseEvent(QEvent.Type.MouseMove, QPointF(cursor),
                                 QPointF(view.viewport().mapToGlobal(cursor)),
                                 Qt.MouseButton.NoButton, buttons, Qt.KeyboardModifier.NoModifier)
             self.app.sendEvent(view.viewport(), event)
             point = view.mapToScene(cursor)
-            self.assertEqual(self.window.coordinates.text(),
+            self.assertEqual(view.coordinate_text,
                              f'X {point.x():.4f}   Y {-point.y():.4f} mm')
 
     def test_panning_at_fit_and_zoomed_out_without_scrollbars(self):
@@ -527,7 +527,7 @@ class DesktopTests(unittest.TestCase):
             QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=center)
             QTest.mouseMove(view.viewport(), center + QPoint(70, 40))
             point = view.mapToScene(center + QPoint(70, 40))
-            self.assertEqual(self.window.coordinates.text(),
+            self.assertEqual(view.coordinate_text,
                              f'X {point.x():.4f}   Y {-point.y():.4f} mm')
             QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=center + QPoint(70, 40))
             self.app.processEvents()
