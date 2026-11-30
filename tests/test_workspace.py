@@ -54,6 +54,59 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(job.title, 'mask-removal')
         self.assertTrue(any(isinstance(m, Travel) for m in job.moves))
 
+    def test_perpendicular_fallback_changes_only_pads_without_usable_hatches(self):
+        from shapely.affinity import rotate
+        from tracecam.gerber import TOLERANCE
+        machine = replace(self.machine, laser_spot_x=.04, laser_spot_y=.04)
+        inset = (.02 + TOLERANCE + .0001) / math.cos(math.pi/64)
+        thin = box(5, 5, 5 + 2*inset + .00004, 5.5)
+        regular = box(6, 5, 6.4, 5.3)
+        boundary = box(4, 4, 8, 8)
+        for angle in (0, 90, 37):
+            opening = rotate(thin, angle, origin=thin.centroid).union(
+                rotate(regular, angle, origin=regular.centroid))
+            for inverted in (False, True):
+                with self.subTest(angle=angle, inverted=inverted):
+                    artwork = replace(self.sources[1].artwork,
+                                      geometry=boundary.difference(opening) if inverted else opening)
+                    settings = replace(self.settings, hatch_angle=angle, hatch_spacing=.04,
+                                       finish_outline=False, power_x=100, power_y=200,
+                                       feed_x=300, feed_y=600)
+                    job, _, _, warnings = generate_mask(artwork, machine, settings, boundary,
+                                                       inverted=inverted, include_footprint=False)
+                    paths = []
+                    for move in job.moves:
+                        if isinstance(move, Travel):
+                            paths.append([])
+                        paths[-1].append(move)
+                    thin_paths = [p for p in paths if p[0].x < 5.6]
+                    normal_paths = [p for p in paths if p[0].x >= 5.6]
+                    self.assertTrue(thin_paths)
+                    self.assertTrue(normal_paths)
+                    for group, expected in ((thin_paths, angle+90), (normal_paths, angle)):
+                        for path in group:
+                            dx, dy = path[-1].x-path[0].x, path[-1].y-path[0].y
+                            actual = math.degrees(math.atan2(dy, dx)) % 360
+                            self.assertAlmostEqual(actual, expected % 360, delta=.1)
+                    self.assertEqual(sum('perpendicular direction' in w for w in warnings), 1)
+                    self.assertEqual(settings.hatch_angle, angle)
+                    if angle == 0:
+                        self.assertEqual(thin_paths[0][-1].power, 200)
+                        self.assertEqual(thin_paths[0][-1].feed, 600)
+                        self.assertEqual(normal_paths[0][-1].power, 100)
+
+    def test_perpendicular_retry_preserves_outline_only_tiny_pad(self):
+        from tracecam.gerber import TOLERANCE
+        machine = replace(self.machine, laser_spot_x=.04, laser_spot_y=.04)
+        inset = (.02 + TOLERANCE + .0001) / math.cos(math.pi/64)
+        artwork = replace(self.sources[1].artwork,
+                          geometry=box(5, 5, 5 + 2*inset + .00004, 5.5))
+        job, _, _, warnings = generate_mask(artwork, machine, self.settings,
+                                           inverted=False, include_footprint=False)
+        self.assertTrue(job.moves)
+        self.assertFalse(any('perpendicular direction' in w for w in warnings))
+        self.assertEqual(sum(isinstance(m, Travel) for m in job.moves), 1)
+
     def test_holes_and_disconnected_openings_are_not_bridged_with_laser_on(self):
         artwork = self.sources[1].artwork
         geometry = box(5, 5, 8, 8).difference(box(6, 6, 7, 7)).union(box(12, 10, 12.4, 10.4))
@@ -170,7 +223,7 @@ class WorkspaceTests(unittest.TestCase):
         artwork = replace(self.sources[1].artwork, geometry=box(5, 5, 8, 8))
         for angle, radius in ((0, .1), (90, .05)):
             settings = replace(self.settings, hatch_angle=angle, hatch_spacing=.2)
-            with patch('tracecam.workspace.trim_hatch_to_outline', side_effect=lambda paths, *args: paths):
+            with patch('tracecam.workspace.outline_residual_fill', side_effect=lambda paths, *args: paths):
                 baseline, _, before, _ = generate_mask(artwork, self.machine, settings, inverted=False)
             job, _, after, _ = generate_mask(artwork, self.machine, settings, inverted=False)
             old_start, old_end = baseline.moves[:2]
@@ -188,7 +241,7 @@ class WorkspaceTests(unittest.TestCase):
                 return sorted((a.x, a.y, b.x, b.y, b.feed, b.power)
                               for a, b in zip(moves, moves[1:]))
             self.assertEqual(edges(job.moves[last_travel:]), edges(baseline.moves[old_last:]))
-            with patch('tracecam.workspace.trim_hatch_to_outline', side_effect=AssertionError('outline disabled')):
+            with patch('tracecam.workspace.outline_residual_fill', side_effect=AssertionError('outline disabled')):
                 generate_mask(artwork, self.machine, replace(settings, finish_outline=False), inverted=False)
 
     def test_automatic_overlap_preserves_coverage_for_irregular_and_small_openings(self):
@@ -204,7 +257,7 @@ class WorkspaceTests(unittest.TestCase):
                         artwork = replace(self.sources[1].artwork,
                                           geometry=boundary.difference(shape) if inverted else shape)
                         settings = replace(self.settings, hatch_angle=angle, hatch_spacing=.1)
-                        with patch('tracecam.workspace.trim_hatch_to_outline', side_effect=lambda paths, *args: paths):
+                        with patch('tracecam.workspace.outline_residual_fill', side_effect=lambda paths, *args: paths):
                             baseline, _, before, _ = generate_mask(artwork, self.machine, settings,
                                                                   boundary, inverted=inverted)
                         job, openings, after, _ = generate_mask(artwork, self.machine, settings,
@@ -217,7 +270,7 @@ class WorkspaceTests(unittest.TestCase):
         from shapely.affinity import scale
         from shapely.geometry import LineString
         from shapely.ops import unary_union
-        from tracecam.workspace import clearing_hatch, trim_hatch_to_outline, line_parts
+        from tracecam.workspace import clearing_hatch, outline_residual_fill, line_parts
         region = box(5.5, 5.5, 8.5, 8.5).buffer(.5)
         outlines = tuple(line_parts(region.boundary))
         for angle in (0, 90):
@@ -225,19 +278,19 @@ class WorkspaceTests(unittest.TestCase):
                 with self.subTest(angle=angle, spacing=spacing):
                     paths = tuple(clearing_hatch(region, replace(self.settings, hatch_angle=angle,
                                                                hatch_spacing=spacing)))
-                    trimmed = tuple(trim_hatch_to_outline(paths, outlines, region, .1, .2))
+                    trimmed = tuple(outline_residual_fill(paths, outlines, region, .1, .2))
                     def footprint(fill):
                         rounded = [LineString([(round(x, 4), round(y, 4)) for x, y in p.coords])
                                    for p in (*fill, *outlines)]
                         return scale(unary_union(rounded), xfact=10, yfact=5, origin=(0, 0)).buffer(1)
                     self.assertLess(scale(footprint(paths), xfact=.1, yfact=.2, origin=(0, 0)).difference(
                         scale(footprint(trimmed), xfact=.1, yfact=.2, origin=(0, 0)).buffer(.001)).area, 1e-10)
-                    self.assertEqual(trimmed, tuple(trim_hatch_to_outline(paths, outlines, region, .1, .2)))
+                    self.assertEqual(trimmed, tuple(outline_residual_fill(paths, outlines, region, .1, .2)))
                     if angle == 90 and spacing == .1:
                         # Second line from the curved edge can shorten further
                         # when its neighbors contribute, unlike the old check.
                         path = paths[1]
-                        alone = tuple(trim_hatch_to_outline((path,), outlines, region, .1, .2))
+                        alone = tuple(outline_residual_fill((path,), outlines, region, .1, .2))
                         joint = [p for p in trimmed if abs(p.coords[0][0]-path.coords[0][0]) < .0001]
                         self.assertEqual(len(joint), 1)
                         self.assertGreater(alone[0].length-joint[0].length, .1)
@@ -248,7 +301,7 @@ class WorkspaceTests(unittest.TestCase):
         artwork = replace(self.sources[1].artwork, geometry=shape)
         machine = replace(self.machine, laser_spot_x=.04, laser_spot_y=.08)
         settings = replace(self.settings, hatch_angle=90, hatch_spacing=.04)
-        with patch('tracecam.workspace.trim_hatch_to_outline', side_effect=lambda paths, *args: paths):
+        with patch('tracecam.workspace.outline_residual_fill', side_effect=lambda paths, *args: paths):
             baseline, _, before, _ = generate_mask(artwork, machine, settings, inverted=False)
         job, _, after, _ = generate_mask(artwork, machine, settings, inverted=False)
         def hatch_lines(job):
@@ -333,7 +386,7 @@ class WorkspaceTests(unittest.TestCase):
                         artwork = replace(self.sources[1].artwork,
                                           geometry=boundary.difference(opening) if inverted else opening)
                         settings = replace(self.settings, hatch_angle=angle, hatch_spacing=spacing)
-                        with patch('tracecam.workspace.trim_hatch_to_outline', side_effect=lambda paths, *args: paths):
+                        with patch('tracecam.workspace.outline_residual_fill', side_effect=lambda paths, *args: paths):
                             before, *_ = generate_mask(artwork, machine, settings, boundary,
                                                        inverted=inverted, include_footprint=False)
                         after, *_ = generate_mask(artwork, machine, settings, boundary,
@@ -353,11 +406,46 @@ class WorkspaceTests(unittest.TestCase):
                         gaps = [abs(b-a) for a, b in zip(positions, positions[1:])]
                         self.assertLess(max(gaps)-min(gaps), .0003)
 
+    def test_symmetric_hatch_trimming_is_independent_of_processing_order(self):
+        from shapely.affinity import rotate, scale
+        from shapely.geometry import LineString
+        from shapely.ops import unary_union
+        from tracecam.workspace import clearing_hatch, outline_residual_fill, line_parts
+        for width in (.06, .08, .1):
+            for rounded in (False, True):
+                for angle in (0, 90):
+                    with self.subTest(width=width, rounded=rounded, angle=angle):
+                        region = box(1, 1, 1+width, 1.6)
+                        if rounded:
+                            region = region.buffer(-.01).buffer(.01)
+                        rx, ry = .02, .04
+                        if angle == 0:
+                            region = rotate(region, 90, origin=(1, 1))
+                            rx, ry = ry, rx
+                        outlines = tuple(line_parts(region.boundary))
+                        paths = tuple(clearing_hatch(region, replace(
+                            self.settings, hatch_angle=angle, hatch_spacing=width/2)))
+                        actual = tuple(outline_residual_fill(paths, outlines, region, rx, ry))
+                        backwards = tuple(outline_residual_fill(paths[::-1], outlines, region, rx, ry))
+                        self.assertEqual(actual, backwards[::-1])
+                        self.assertEqual(len(actual), 2)
+                        axis = 1 if angle == 90 else 0
+                        for endpoint in (0, -1):
+                            self.assertAlmostEqual(actual[0].coords[endpoint][axis],
+                                                   actual[1].coords[endpoint][axis], places=4)
+                        self.assertLess(actual[0].length, paths[0].length-.02)
+                        def footprint(fill):
+                            rounded_paths = [LineString([(round(x, 4), round(y, 4)) for x, y in p.coords])
+                                             for p in (*fill, *outlines)]
+                            return scale(scale(unary_union(rounded_paths), 1/rx, 1/ry,
+                                               origin=(0, 0)).buffer(1), rx, ry, origin=(0, 0))
+                        self.assertLess(footprint(paths).difference(footprint(actual).buffer(.001)).area, 1e-10)
+
     def test_border_hatches_removed_only_when_coverage_allows(self):
         from shapely.geometry import Point, LineString
         from shapely.affinity import scale
         from shapely.ops import unary_union
-        from tracecam.workspace import trim_hatch_to_outline
+        from tracecam.workspace import outline_residual_fill
         region = Point(1, 1).buffer(.4, quad_segs=64)
         outlines = [LineString(region.exterior.coords)]
         def footprint(paths):
@@ -369,7 +457,7 @@ class WorkspaceTests(unittest.TestCase):
             with self.subTest(spacing=spacing):
                 paths = [region.intersection(LineString([(x, 0), (x, 2)]))
                          for x in (.6+(i+.5)*spacing for i in range(int(.8/spacing)))]
-                result = list(trim_hatch_to_outline(paths, outlines, region, .02, .04))
+                result = list(outline_residual_fill(paths, outlines, region, .02, .04))
                 self.assertLess(footprint(paths).difference(footprint(result).buffer(.001)).area, 1e-10)
                 retained = {round(p.coords[0][0], 4): p for p in result}
                 removed = []
@@ -390,10 +478,57 @@ class WorkspaceTests(unittest.TestCase):
         # according to its residual coverage even though it misses the guide.
         border = region.intersection(LineString([(.61, 0), (.61, 2)]))
         self.assertTrue(border.intersection(guide).is_empty)
-        retained = list(trim_hatch_to_outline([border], outlines, region, .02, .04))
+        retained = list(outline_residual_fill([border], outlines, region, .02, .04))
         self.assertEqual(len(retained), 1)
-        self.assertLess(retained[0].length, border.length - .02)
+        self.assertLess(retained[0].length, border.length - .01)
         self.assertLess(footprint([border]).difference(footprint(retained).buffer(.001)).area, 1e-10)
+
+    def test_residual_fill_calculates_rectangular_gap_from_spot_and_spacing(self):
+        from shapely.geometry import LineString
+        from shapely.affinity import rotate, scale
+        from shapely.ops import unary_union
+        from tracecam.workspace import clearing_hatch, outline_residual_fill, line_parts
+        for angle in (0, 90):
+            with self.subTest(angle=angle):
+                region = box(1, 1, 2.3, 1.16)
+                rx, ry = .04, .02
+                if angle == 0:
+                    region = rotate(region, 90, origin=(1, 1))
+                    rx, ry = ry, rx
+                settings = replace(self.settings, hatch_angle=angle, hatch_spacing=.075)
+                outlines = tuple(line_parts(region.boundary))
+                grid = tuple(clearing_hatch(region, settings))
+                fill = tuple(outline_residual_fill(grid, outlines, region, rx, ry))
+                self.assertEqual(len(fill), 18)
+                along = 1 if angle == 90 else 0
+                ends = [(p.coords[0][along], p.coords[-1][along]) for p in fill]
+                self.assertLess(max(a for a, b in ends)-min(a for a, b in ends), .00011)
+                self.assertLess(max(b for a, b in ends)-min(b for a, b in ends), .00011)
+                # At the midpoint between rows, the circular/elliptical end
+                # must meet the inward edge of the outline burn. This analytic
+                # value is independent of the implementation's polygon allowance.
+                pitch = 1.3 / 18
+                expected = .02 * (1 + math.sqrt(1-(pitch/.08)**2))
+                gap = fill[0].coords[0][along]-grid[0].coords[0][along]
+                self.assertAlmostEqual(gap, expected, delta=.0005)
+                self.assertGreater(gap, .02)
+                def burn(paths):
+                    rounded = [LineString([(round(x, 4), round(y, 4)) for x, y in p.coords])
+                               for p in paths]
+                    return scale(scale(unary_union(rounded), 1/rx, 1/ry,
+                                       origin=(0, 0)).buffer(1), rx, ry, origin=(0, 0))
+                combined = burn(fill+outlines)
+                self.assertLess(region.difference(combined.buffer(.001)).area, 1e-10)
+                self.assertLess(burn(grid+outlines).difference(combined.buffer(.001)).area, 1e-10)
+
+    def test_outline_covered_region_needs_no_hatch_burns(self):
+        from tracecam.workspace import clearing_hatch, outline_residual_fill, line_parts
+        region = box(1, 1, 1.06, 1.6)
+        outlines = tuple(line_parts(region.boundary))
+        for angle in (0, 37, 90):
+            grid = tuple(clearing_hatch(region, replace(self.settings, hatch_angle=angle)))
+            self.assertTrue(grid)
+            self.assertEqual(tuple(outline_residual_fill(grid, outlines, region, .04, .02)), ())
 
     def test_hatch_threshold_tolerance_preserves_centering_and_bounds(self):
         from tracecam.gerber import TOLERANCE
@@ -524,6 +659,39 @@ class WorkspaceTests(unittest.TestCase):
             window.close()
             window.deleteLater()
             self.app.processEvents()
+
+    def test_clearing_and_footprint_keep_settings_used_at_start(self):
+        for mode, operation in (('Area clearing', 'clearing'), ('Inverted clearing', 'inverted')):
+            with self.subTest(operation=operation):
+                window = MainWindow()
+                try:
+                    window.install_sources(self.sources, self.anchor)
+                    window.mode.setCurrentText(mode)
+                    window.source_selector.setCurrentIndex(1)
+                    window.boundary_selector.setCurrentIndex(1)
+                    window.fields['mask', 'hatch_spacing'].setText('.1')
+                    original = window.config()
+                    window.start_generation(operation)
+                    revision = window.revision
+                    window.fields['mask', 'hatch_spacing'].setText('.2')
+                    self.assertEqual(window.revision, revision)
+                    self.assertTrue(window.pool.waitForDone(30000))
+                    self.app.processEvents()
+                    self.assertFalse(window.busy)
+                    self.assertEqual(window.result['project_config'], original)
+                    self.assertTrue(window.export_button.isEnabled())
+                    gcode = window.result['gcode_factory']()
+                    window.calculate_footprint()
+                    window.fields['mask', 'hatch_spacing'].setText('.3')
+                    self.assertTrue(window.pool.waitForDone(30000))
+                    self.app.processEvents()
+                    self.assertTrue(window.result['footprint_ready'])
+                    self.assertEqual(window.result['gcode_factory'](), gcode)
+                    self.assertEqual(window.fields['mask', 'hatch_spacing'].text(), '.3')
+                finally:
+                    window.close()
+                    window.deleteLater()
+                    self.app.processEvents()
 
     def test_saved_clearing_can_calculate_footprint_without_regenerating(self):
         config = {'machine': {**DEFAULTS['machine'], 'laser_spot_x': .2, 'laser_spot_y': .2},

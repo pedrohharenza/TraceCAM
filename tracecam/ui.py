@@ -1425,15 +1425,15 @@ class MainWindow(QMainWindow):
                 if isinstance(value, bool):
                     field = QCheckBox()
                     field.setChecked(value)
-                    field.toggled.connect(self.invalidate)
+                    field.toggled.connect(self.settings_edited)
                 elif key in ('controller', 'laser_mode'):
                     field = QComboBox()
                     field.addItems(['grbl-1.1'] if key == 'controller' else ['M3', 'M4'])
                     field.setCurrentText(value)
-                    field.currentTextChanged.connect(self.invalidate)
+                    field.currentTextChanged.connect(self.settings_edited)
                 else:
                     field = QLineEdit('' if value is None else ', '.join(map(str, value)) if isinstance(value, list) else str(value))
-                    field.textChanged.connect(self.invalidate)
+                    field.textChanged.connect(self.settings_edited)
                 self.fields[section, key] = field
                 if section == 'mask' and key.startswith('heat_'):
                     from .thermal import ASSUMPTIONS
@@ -1593,6 +1593,15 @@ class MainWindow(QMainWindow):
                 self.fields[section, axis].textChanged.connect(self.fields[other, axis].setText)
         self.add_message('Open a Gerber to begin. Calibration does not require a Gerber.')
 
+    def settings_edited(self, *_):
+        if self.busy and getattr(self, 'keep_running_settings', False):
+            if not self.edited_during_calculation:
+                self.add_message('Settings edited during calculation. This result will use the original settings; '
+                                 'generate again to apply your edits.', 'warning')
+            self.edited_during_calculation = True
+            return
+        self.invalidate()
+
     def invalidate(self, *_, settings_changed=True):
         had_result = self.result is not None
         self.revision += 1
@@ -1677,7 +1686,8 @@ class MainWindow(QMainWindow):
             return
         snapshot = self.result
         self.submit(lambda on_paths, on_progress: snapshot['footprint_factory'](on_progress),
-                    'Calculating burn footprint…', progressive=True, determinate=True, cancellable=True)
+                    'Calculating burn footprint…', progressive=True, determinate=True, cancellable=True,
+                    keep_running_settings=True)
 
     def mode_changed(self, *_):
         calibration = self.mode.currentText() == 'Calibration'
@@ -1938,8 +1948,8 @@ class MainWindow(QMainWindow):
             return
         try:
             from .project import save_project
-            config = self.config()
             result = self.result
+            config = result['project_config'] if result and 'project_config' in result else self.config()
             source_name = self.source.text().strip()
             source_bytes = (result['project_source'] if result and 'project_source' in result else
                             Path(source_name).read_bytes() if source_name and self.mode.currentText() == 'Isolation'
@@ -1949,9 +1959,15 @@ class MainWindow(QMainWindow):
                 selected = self.selected_sources.get(self.operation(), 0)
                 source_name = self.sources[selected].name
                 source_bytes = self.sources[selected].data
+                saved_settings = {}
+                for op in ('isolation', 'mask', 'calibration'):
+                    try:
+                        saved_settings[op] = config[op] if op in config else self.config(op)[op]
+                    except ValueError:
+                        saved_settings[op] = dict(DEFAULTS[op])
                 workspace = dict(sources=tuple(self.sources), anchor=self.source_anchor, boundary_index=self.boundary_index,
                                  selected=dict(self.selected_sources),
-                                 settings={op: self.config(op)[op] for op in ('isolation', 'mask', 'calibration')})
+                                 settings=saved_settings)
             transform = self.view.transform()
             center = self.view.mapToScene(self.view.viewport().rect().center())
             view = dict(transform=[transform.m11(), transform.m12(), transform.m21(), transform.m22(),
@@ -2079,15 +2095,20 @@ class MainWindow(QMainWindow):
             self.submit(lambda on_paths, on_progress: prepare_workspace(
                 sources, anchor, selected, config, operation, gpu=use_gpu, on_progress=on_progress,
                 boundary_index=boundary_index),
-                'Generating…', progressive=True, determinate=operation in ('isolation', 'clearing', 'inverted'), cancellable=True)
+                'Generating…', progressive=True, determinate=operation in ('isolation', 'clearing', 'inverted'), cancellable=True,
+                keep_running_settings=True)
             return
         self.submit(lambda on_paths, on_progress: prepare(source, config, operation, gpu=use_gpu, on_paths=on_paths,
                                             cache=self.isolation_cache, defer_exports=True, on_progress=on_progress,
                                             defer_footprint=True),
-                    'Generating…', progressive=True, determinate=operation == 'isolation', cancellable=True)
+                    'Generating…', progressive=True, determinate=operation == 'isolation', cancellable=True,
+                    keep_running_settings=True)
 
-    def submit(self, function, message, progressive=False, determinate=False, cancellable=False):
+    def submit(self, function, message, progressive=False, determinate=False, cancellable=False,
+               keep_running_settings=False):
         self.busy = True
+        self.keep_running_settings = keep_running_settings
+        self.edited_during_calculation = False
         self.cancel_pending = False
         self.cancel_button.setText('Cancel operation')
         self.cancel_button.setEnabled(cancellable)
@@ -2171,6 +2192,9 @@ class MainWindow(QMainWindow):
 
     @Slot(int, object, str)
     def completed(self, revision, result, error):
+        edited = getattr(self, 'edited_during_calculation', False)
+        self.keep_running_settings = False
+        self.edited_during_calculation = False
         cancelled = getattr(self, 'cancel_pending', False) or (isinstance(result, dict) and result.get('cancelled'))
         self.cancel_pending = False
         self.cancel_button.setEnabled(False)
@@ -2233,6 +2257,9 @@ class MainWindow(QMainWindow):
             self.add_message(f'Exported to {result}', 'success')
         else:
             self.result = result
+            if edited:
+                self.add_message('Result retained with the original settings. Export and Save Project use those settings; '
+                                 'generate again to apply the edited settings.', 'warning')
             self.view.display(result, {name: check.isChecked() for name, check in self.checks.items()},
                               fit=not result.get('preserve_view', False) and self.paths_revision != revision)
             blocked = bool(result.get('blocking_issues', result['issues']))
