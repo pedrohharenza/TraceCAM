@@ -1,8 +1,11 @@
 """Outline isolation using an axis-aligned elliptical laser footprint."""
 
+from .cancellation import checkpoint
+
 from dataclasses import dataclass, replace
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 import math
 import os
 import numpy as np
@@ -20,6 +23,7 @@ CONTOUR_TOLERANCE = 0.000025
 
 
 def _offset_contour(source, lane, offset):
+    checkpoint()
     # The ufunc API scales better across workers than Shapely 2.2's scalar
     # geometry method; retain the same tolerance and topology preservation.
     return simplify(source.buffer(lane*offset, quad_segs=RESOLUTION),
@@ -36,20 +40,27 @@ def _contours(first_world, count, offset, *, workers=None):
         workers = min(count-1, max(1, workers if workers is not None else min(4, os.cpu_count() or 1)))
         if workers == 1:
             for lane in range(1, count):
+                checkpoint()
                 yield _offset_contour(source, lane, offset)
             return
         # Shapely releases the GIL in these geometry operations. Share only
         # immutable geometry, and cap pending results for large contour counts.
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='contour') as pool:
             lanes = iter(range(1, count))
-            pending = deque(pool.submit(_offset_contour, source, next(lanes), offset)
+            pending = deque(pool.submit(copy_context().run, _offset_contour, source, next(lanes), offset)
                             for _ in range(workers))
-            while pending:
-                contour = pending.popleft().result()
-                lane = next(lanes, None)
-                if lane is not None:
-                    pending.append(pool.submit(_offset_contour, source, lane, offset))
-                yield contour
+            try:
+                while pending:
+                    checkpoint()
+                    contour = pending.popleft().result()
+                    checkpoint()
+                    lane = next(lanes, None)
+                    if lane is not None:
+                        pending.append(pool.submit(copy_context().run, _offset_contour, source, lane, offset))
+                    yield contour
+            finally:
+                for future in pending:
+                    future.cancel()
 
 
 @dataclass(frozen=True)
@@ -212,6 +223,7 @@ def _path_groups(paths, count):
     """Partition whole paths spatially, balancing coordinate counts."""
     records = []
     for path in paths:
+        checkpoint()
         x0, y0, x1, y1 = path.bounds
         records.append(((x0+x1)/2, (y0+y1)/2, int(get_num_coordinates(path)), path))
 
@@ -277,6 +289,7 @@ def with_burn_footprint(plan):
 
 def generate_isolation(copper, machine, settings, on_progress=None, *, include_footprint=True, board=None):
     progress = on_progress or (lambda value, stage: None)
+    checkpoint()
     progress(10, 'Calculating laser clearance')
     s = settings
     if copper.outlines is not None and not copper.outlines.is_empty:
@@ -306,11 +319,13 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
     issues = []
     collapsed_rings = []
     for lane, expanded in enumerate(_contours(first_world, lanes, s.contour_offset)):
+        checkpoint()
         progress(20 + int(40 * lane / lanes), f'Generating contour {lane + 1} of {lanes}')
         # Offsets and simplification are in physical millimeters after elliptical
         # compensation. Recheck clearance after rounding exported coordinates.
         rings = [ring for poly in polygons(expanded) for ring in (poly.exterior, *poly.interiors)]
         for ring in rings:
+            checkpoint()
             coords = _rounded_ring_coordinates(ring)
             if len(coords) < 4:
                 collapsed_rings.append(LineString(ring.coords))
@@ -329,6 +344,7 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
             # Movement fields must remain native Python numbers, not NumPy scalars.
             points = coords.tolist()
             for _ in range(s.passes):
+                checkpoint()
                 moves.append(Travel(*points[0]))
                 moves.extend(path_exposures(points, s.feed, s.power, s.power_x, s.power_y, s.feed_x, s.feed_y))
     if not moves:

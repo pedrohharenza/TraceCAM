@@ -4,6 +4,8 @@ Curves are polygonized with at most 0.001 mm radial error. This module
 produces artwork geometry only, not compensated laser paths or board bounds.
 """
 
+from .cancellation import checkpoint
+
 from dataclasses import dataclass
 from hashlib import sha256
 from html import escape
@@ -208,6 +210,7 @@ def load_copper(path, *, origin=None, work_area=None):
 
     def shapes():
         for obj in layer.objects:
+            checkpoint()
             matrix = getattr(obj, 'tracecam_image_transform', (1, 0, 0, 1, 0, 0))
             a, b, d, e = matrix[:4]
             # Account for image-transform amplification of curve error.

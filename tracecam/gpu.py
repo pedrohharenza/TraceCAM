@@ -1,5 +1,6 @@
 """Display-only OpenGL meshes. Geometry preparation never needs a GL context."""
 from dataclasses import dataclass
+from .cancellation import checkpoint
 from collections import OrderedDict
 import math
 import time
@@ -118,6 +119,7 @@ def _fill_parts(geometry, vertex_limit=4096, depth=0):
     """Clip complex polygons into disjoint spatial pieces before triangulation."""
     from shapely import get_num_coordinates
     from shapely.geometry import box
+    checkpoint()
     if geometry.is_empty:
         return
     if geometry.geom_type != 'Polygon':
@@ -154,6 +156,7 @@ def fill_mesh(geometry, *, vertex_limit=4096, simplify_tolerance=0):
         geometry = make_valid(geometry)
     chunks = []
     for part in _fill_parts(geometry, vertex_limit):
+        checkpoint()
         if simplify_tolerance:
             # Bound simplification cost by working on the spatial pieces.
             part = part.simplify(simplify_tolerance, preserve_topology=True)
@@ -180,6 +183,8 @@ def line_mesh(path, *, lod=False):
     paths, current_path = [], []
     previous = None
     for index in range(path.elementCount()):
+        if index % 512 == 0:
+            checkpoint()
         element = path.elementAt(index)
         current = (element.x, element.y)
         if previous is not None and element.isLineTo() and current != previous:
