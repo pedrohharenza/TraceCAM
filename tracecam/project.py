@@ -87,7 +87,11 @@ def save_project(destination, config, source_name, source_bytes, result, view, w
                 if clearing is not None:
                     manifest['clearing'] = dict(title=clearing.job.title, warnings=clearing.warnings,
                                                footprint=clearing.footprint is not None)
-                    moves = [(['travel', m.x, m.y] if isinstance(m, Travel) else
+                    if clearing.job.heat_reports:
+                        from .thermal import MODEL
+                        manifest['clearing']['heat_model'] = MODEL
+                        manifest['clearing']['heat_reports'] = [asdict(r) for r in clearing.job.heat_reports]
+                    moves = [((['travel', m.x, m.y] if m.feed is None else ['travel', m.x, m.y, m.feed]) if isinstance(m, Travel) else
                               ['expose', m.x, m.y, m.feed, m.power]) for m in clearing.job.moves]
                     archive.writestr('clearing/moves.json', json.dumps(moves, allow_nan=False))
                     archive.writestr('clearing/openings.wkb', clearing.openings.wkb)
@@ -252,7 +256,7 @@ def load_project(filename, gpu=False):
                     meta = manifest['clearing']
                     moves = []
                     for move in json.loads(archive.read('clearing/moves.json')):
-                        if len(move) == 3 and move[0] == 'travel':
+                        if len(move) in (3, 4) and move[0] == 'travel':
                             moves.append(Travel(*move[1:]))
                         elif len(move) == 5 and move[0] == 'expose':
                             moves.append(Expose(*move[1:]))
@@ -260,7 +264,11 @@ def load_project(filename, gpu=False):
                             raise ValueError('Invalid clearing movement')
                     if meta['title'] not in ('area-clearing', 'inverted-clearing', 'mask-removal'):
                         raise ValueError('Invalid clearing operation')
-                    job = MotionJob(Machine(**config['machine']), tuple(moves), config['mask']['passes'], meta['title'])
+                    from .thermal import HeatReport, MODEL
+                    if meta.get('heat_reports') and meta.get('heat_model') != MODEL:
+                        raise ValueError('Unsupported heating estimate model')
+                    reports = tuple(HeatReport(**r) for r in meta.get('heat_reports', []))
+                    job = MotionJob(Machine(**config['machine']), tuple(moves), config['mask']['passes'], meta['title'], reports)
                     validate_moves(job)
                     openings = from_wkb(archive.read('clearing/openings.wkb'))
                     footprint = from_wkb(archive.read('clearing/footprint.wkb')) if meta['footprint'] else None

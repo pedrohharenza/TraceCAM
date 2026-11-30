@@ -1,5 +1,7 @@
 """Render the same validated movements as GRBL G-code and SVG."""
 
+from .cancellation import checkpoint
+
 from .core import Expose, Job, validate_moves
 
 
@@ -19,12 +21,15 @@ def gcode(job: Job) -> str:
         "; Initial travel starts at the machine's current position (not shown in preview).",
         "M5", "S0", "G21", "G90", "G94", "G17", "G54", "G92.1",
     ]
-    for move in job.moves:
+    for index, move in enumerate(job.moves):
+        if index % 512 == 0:
+            checkpoint()
         xy = f"X{fmt(move.x)} Y{fmt(move.y)}"
         if isinstance(move, Expose):
             lines.extend((f"{job.machine.laser_mode} S0", f"G1 {xy} F{fmt(move.feed)} S{fmt(move.power)}"))
         else:
-            lines.extend(("M5", f"G0 {xy} S0"))
+            motion = f"G0 {xy} S0" if move.feed is None else f"G1 {xy} F{fmt(move.feed)} S0"
+            lines.extend(("M5", motion))
     lines.extend(("M5", "S0"))
     return "\n".join(lines) + "\n"
 
@@ -45,7 +50,9 @@ def svg(job: Job) -> str:
     # along each segment. Render beneath the unchanged movement centerlines.
     lines.append('<g id="burn-footprints" stroke="#ffb74d" stroke-width="2" stroke-linecap="round">')
     previous = None
-    for move in job.moves:
+    for index, move in enumerate(job.moves):
+        if index % 512 == 0:
+            checkpoint()
         if previous is not None and isinstance(move, Expose):
             x1, y1 = round(previous.x, 4) / rx, round(previous.y, 4) / ry
             x2, y2 = round(move.x, 4) / rx, round(move.y, 4) / ry
@@ -53,7 +60,9 @@ def svg(job: Job) -> str:
         previous = move
     lines.append('</g><g id="movement-centerlines" stroke-width="0.05">')
     previous = None
-    for move in job.moves:
+    for index, move in enumerate(job.moves):
+        if index % 512 == 0:
+            checkpoint()
         if previous is not None:
             style = 'stroke="#c62828"' if isinstance(move, Expose) else 'stroke="#1565c0" stroke-dasharray="0.5 0.5"'
             lines.append(f'<line x1="{fmt(previous.x)}" y1="{fmt(previous.y)}" x2="{fmt(move.x)}" y2="{fmt(move.y)}" {style}/>')

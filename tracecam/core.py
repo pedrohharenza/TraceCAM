@@ -1,5 +1,7 @@
 """Validated configuration and controller-independent calibration movements."""
 
+from .cancellation import checkpoint
+
 from dataclasses import dataclass
 import math
 
@@ -70,6 +72,7 @@ class Calibration:
 class Travel:
     x: float
     y: float
+    feed: float | None = None
 
 
 @dataclass(frozen=True)
@@ -114,13 +117,18 @@ def path_exposures(points, feed, power, power_x=None, power_y=None, feed_x=None,
     the ordinary power/feed settings. Geometry is unchanged.
     """
     if power_x is None and power_y is None and feed_x is None and feed_y is None:
-        yield from (Expose(x, y, feed, power) for x, y in points[1:])
+        for index, (x, y) in enumerate(points[1:]):
+            if index % 512 == 0:
+                checkpoint()
+            yield Expose(x, y, feed, power)
         return
     px = power if power_x is None else power_x
     py = power if power_y is None else power_y
     fx = feed if feed_x is None else feed_x
     fy = feed if feed_y is None else feed_y
-    for (x0, y0), (x, y) in zip(points, points[1:]):
+    for index, ((x0, y0), (x, y)) in enumerate(zip(points, points[1:])):
+        if index % 512 == 0:
+            checkpoint()
         fraction = math.atan2(abs(y-y0), abs(x-x0)) / (math.pi/2)
         yield Expose(x, y, fx * (1-fraction) + fy * fraction, px * (1-fraction) + py * fraction)
 
@@ -145,6 +153,7 @@ class MotionJob:
     moves: tuple[Travel | Expose, ...]
     passes: int
     title: str = 'isolation'
+    heat_reports: tuple = ()
 
 
 def generate(machine: Machine, settings: Calibration) -> Job:
@@ -166,8 +175,11 @@ def generate(machine: Machine, settings: Calibration) -> Job:
             y = settings.origin_y + row * (size + 2 * gap)
             samples.append(Sample(len(samples) + 1, x, y, feed, power))
             for _ in range(settings.passes):
+                checkpoint()
                 # Distribute lines evenly, including both edges, without exceeding requested spacing.
                 for line in range(intervals + 1):
+                    if line % 512 == 0:
+                        checkpoint()
                     yy = y + size * line / intervals
                     start, end = (x, x + size) if line % 2 == 0 else (x + size, x)
                     moves.extend((Travel(start, yy), Expose(end, yy, feed, power)))
@@ -182,7 +194,9 @@ def validate_moves(job: Job):
     if not job.moves or not isinstance(job.moves[0], Travel):
         raise ValueError("job must start with a laser-off travel")
     previous = None
-    for move in job.moves:
+    for index, move in enumerate(job.moves):
+        if index % 512 == 0:
+            checkpoint()
         if not isinstance(move, (Travel, Expose)):
             raise ValueError("unsupported movement")
         for name, limit in (("x", job.machine.width), ("y", job.machine.height)):
@@ -193,6 +207,10 @@ def validate_moves(job: Job):
             if value > getattr(job.machine, f"max_travel_{name}"):
                 raise ValueError(f"{name} movement exceeds maximum travel")
         point = (round(move.x, 4), round(move.y, 4))
+        if isinstance(move, Travel) and move.feed is not None:
+            number("travel feed", move.feed, positive=True)
+            if round(move.feed, 4) <= 0:
+                raise ValueError("travel feed is too small for export precision")
         if isinstance(move, Expose):
             number("feed", move.feed, positive=True)
             number("power", move.power, positive=True)
