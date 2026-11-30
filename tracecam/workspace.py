@@ -84,6 +84,7 @@ class MaskSettings:
     power: float = 100
     passes: int = 1
     hatch_spacing: float = .01
+    overlap_percent: float | None = None
     hatch_angle: float = 0
     opening_offset: float = 0
     finish_outline: bool = True
@@ -101,16 +102,20 @@ class MaskSettings:
     heat_min_travel_feed: float = 60
 
     def __post_init__(self):
+        from .spacing import validate_overlap
+        validate_overlap(self.overlap_percent)
         validate_directional_power(self.power_x, self.power_y)
         validate_directional_feed(self.feed_x, self.feed_y)
         for key in ('origin_x', 'origin_y'):
             number(key, getattr(self, key))
-        for key in ('feed', 'power', 'hatch_spacing', 'travel_feed'):
+        for key in ('feed', 'power', 'travel_feed'):
             number(key, getattr(self, key), positive=True)
         if round(self.travel_feed, 4) <= 0:
             raise ValueError('travel_feed is too small for export precision')
-        if self.hatch_spacing < .001:
-            raise ValueError('Hatch spacing must be at least 0.001 mm')
+        if self.overlap_percent is None:
+            number('hatch_spacing', self.hatch_spacing, positive=True)
+            if self.hatch_spacing < .001:
+                raise ValueError('Hatch spacing must be at least 0.001 mm')
         for key in ('hatch_angle', 'opening_offset'):
             if type(getattr(self, key)) not in (int, float) or not math.isfinite(getattr(self, key)):
                 raise ValueError(f'{key} must be finite')
@@ -282,6 +287,10 @@ def generate_mask(artwork, machine, settings, profile=None, on_progress=None, *,
 def clearing_fill(region, outlines, settings, rx, ry):
     """Place a regular safe grid, then plan its burns from outline residuals."""
     checkpoint()
+    if settings.overlap_percent is not None:
+        from .spacing import spot_spacing
+        settings = replace(settings, hatch_spacing=spot_spacing(2*rx, 2*ry, settings.hatch_angle,
+                                                               settings.overlap_percent))
     fill = tuple(clearing_hatch(region, settings))
     if outlines:
         fill = tuple(outline_residual_fill(fill, outlines, region, rx, ry))

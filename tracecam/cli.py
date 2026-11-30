@@ -168,8 +168,11 @@ def isolation_artifacts(source, copper, plan, settings):
               'units': 'mm', 'mirrored': False, 'gcode_exported': not plan.issues,
               'issues': plan.issues, 'warnings': plan.warnings, 'contours': plan.contour_count,
               'contour_offset_mm': settings.contour_offset, 'passes': settings.passes, 'loops': len(plan.paths),
+              'overlap_percent': settings.overlap_percent,
               'movements': len(plan.job.moves), 'inaccessible_boundary_mm': plan.inaccessible.length,
-              'note': 'Unused copper remains. Contour offset is physical mm; loops can merge or disappear in tight spaces.'}
+              'note': ('Unused copper remains. Contour spacing follows the elliptical spot and overlap percentage; '
+                       'if overlap is null, the legacy physical-mm contour offset applies. '
+                       'Loops can merge or disappear in tight spaces.')}
     artifacts = {'isolation.svg': preview(plan), 'report.json': json.dumps(report, indent=2) + '\n',
                  'settings.json': json.dumps({'machine': asdict(plan.job.machine), 'isolation': asdict(settings)}, indent=2) + '\n'}
     if not plan.issues:

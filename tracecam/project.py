@@ -70,6 +70,12 @@ def save_project(destination, config, source_name, source_bytes, result, view, w
             if result is not None:
                 manifest['result'] = {k: result[k] for k in RESULT_FIELDS if k in result}
                 manifest['layers'] = list(result['layers'])
+                # Isolation and clearing reconstruct style data from saved
+                # movements. Calibration has no movement snapshot in old archives.
+                if result.get('exposure_preview') is not None and not (
+                        result.get('clearing_snapshot') or result.get('isolation_snapshot')):
+                    manifest['exposure_preview'] = True
+                    archive.writestr('exposure/segments.bin', result['exposure_preview'].segments.tobytes())
                 for index, path in enumerate(result['layers'].values()):
                     archive.writestr(f'layers/{index}.path', path_bytes(path))
                 # Save prepared CPU mesh bytes, never context-owned GL resources.
@@ -181,6 +187,9 @@ def load_project(filename, gpu=False):
                     or not all(isinstance(k, str) and type(v) is bool for k, v in view['visible'].items())):
                 raise ValueError('Invalid project view state')
             order = view.get('layer_order', [])
+            from .exposure import MODES, ExposurePreview
+            if view.get('exposure_color_mode', 'default') not in MODES:
+                raise ValueError('Invalid exposure color mode')
             if (not isinstance(order, list) or not all(isinstance(name, str) for name in order)
                     or len(set(order)) != len(order)):
                 raise ValueError('Invalid project layer order')
@@ -204,6 +213,12 @@ def load_project(filename, gpu=False):
                     raise ValueError('Invalid project result metadata')
                 result['layers'] = {name: read_path(archive.read(f'layers/{index}.path'))
                                     for index, name in enumerate(manifest['layers'])}
+                if manifest.get('exposure_preview'):
+                    import numpy as np
+                    payload = archive.read('exposure/segments.bin')
+                    if len(payload) % 48:
+                        raise ValueError('Invalid exposure preview data')
+                    result['exposure_preview'] = ExposurePreview(np.frombuffer(payload, dtype='<f8'))
                 if workspace is not None:
                     result['layer_fills'] = {f'Source {index+1}: {source.name}': not source.artwork.geometry.is_empty
                                             for index, source in enumerate(workspace['sources'])}

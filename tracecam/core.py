@@ -1,6 +1,7 @@
 """Validated configuration and controller-independent calibration movements."""
 
 from .cancellation import checkpoint
+from .spacing import validate_overlap, spot_spacing
 
 from dataclasses import dataclass
 import math
@@ -46,10 +47,12 @@ class Calibration:
     origin_y: float
     square_size: float
     gap: float
-    hatch_spacing: float
-    passes: int
+    hatch_spacing: float = .1
+    passes: int = 1
+    overlap_percent: float | None = None
 
     def __post_init__(self):
+        validate_overlap(self.overlap_percent)
         for name in ("speeds", "powers"):
             values = getattr(self, name)
             if not isinstance(values, list) or not values:
@@ -58,10 +61,12 @@ class Calibration:
                 number(name, value, positive=True)
         for name in ("origin_x", "origin_y"):
             number(name, getattr(self, name))
-        for name in ("square_size", "gap", "hatch_spacing"):
+        for name in ("square_size", "gap"):
             number(name, getattr(self, name), positive=True)
-        if self.hatch_spacing < 0.001 or self.hatch_spacing > self.square_size:
-            raise ValueError("hatch_spacing must be between 0.001 mm and square_size")
+        if self.overlap_percent is None:
+            number('hatch_spacing', self.hatch_spacing, positive=True)
+            if self.hatch_spacing < 0.001 or self.hatch_spacing > self.square_size:
+                raise ValueError("hatch_spacing must be between 0.001 mm and square_size")
         if self.gap < 0.001 or self.square_size < 0.001:
             raise ValueError("gap and square_size must be at least 0.001 mm")
         if type(self.passes) is not int or self.passes < 1:
@@ -165,7 +170,9 @@ def generate(machine: Machine, settings: Calibration) -> Job:
     top = settings.origin_y + len(settings.speeds) * (size + 2 * gap) - gap
     if right > machine.width or top > machine.height:
         raise ValueError(f"pattern exceeds work area: requires X={right:g}, Y={top:g} mm")
-    ratio = size / settings.hatch_spacing
+    spacing = (settings.hatch_spacing if settings.overlap_percent is None else
+               spot_spacing(machine.laser_spot_x, machine.laser_spot_y, 0, settings.overlap_percent))
+    ratio = size / spacing
     if not math.isfinite(ratio):
         raise ValueError("square_size / hatch_spacing must be finite")
     intervals = math.ceil(ratio)
