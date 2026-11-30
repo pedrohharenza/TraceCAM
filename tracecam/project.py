@@ -87,6 +87,8 @@ def save_project(destination, config, source_name, source_bytes, result, view, w
                 if clearing is not None:
                     manifest['clearing'] = dict(title=clearing.job.title, warnings=clearing.warnings,
                                                footprint=clearing.footprint is not None)
+                    if clearing.job.travel_report is not None:
+                        manifest['clearing']['travel_report'] = asdict(clearing.job.travel_report)
                     if clearing.job.heat_reports:
                         from .thermal import MODEL
                         manifest['clearing']['heat_model'] = MODEL
@@ -268,7 +270,9 @@ def load_project(filename, gpu=False):
                     if meta.get('heat_reports') and meta.get('heat_model') != MODEL:
                         raise ValueError('Unsupported heating estimate model')
                     reports = tuple(HeatReport(**r) for r in meta.get('heat_reports', []))
-                    job = MotionJob(Machine(**config['machine']), tuple(moves), config['mask']['passes'], meta['title'], reports)
+                    from .routing import TravelReport
+                    travel_report = TravelReport(**meta['travel_report']) if meta.get('travel_report') else None
+                    job = MotionJob(Machine(**config['machine']), tuple(moves), config['mask']['passes'], meta['title'], reports, travel_report)
                     validate_moves(job)
                     openings = from_wkb(archive.read('clearing/openings.wkb'))
                     footprint = from_wkb(archive.read('clearing/footprint.wkb')) if meta['footprint'] else None

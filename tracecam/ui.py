@@ -63,6 +63,7 @@ LABELS = {
     'hatch_angle': 'Hatch angle (degrees)', 'opening_offset': 'Area adjustment offset (mm)',
     'finish_outline': 'Burn outline after filling', 'interpretation': 'Clearing region',
     'travel_feed': 'Within-opening laser-off speed (mm/min)',
+    'optimize_travel': 'Optimize pad travel',
     'heat_adaptation': 'Adapt heat per opening (calibrate first)',
     'heat_target': 'Target peak heating (relative index)',
     'heat_response_time': 'Cooling response time (seconds)',
@@ -529,7 +530,9 @@ class ClearingSnapshot:
         return {self.job.title+'.gcode': gcode(self.job), self.job.title+'.svg': diagnostic,
                 'settings.json': json.dumps(self.config, indent=2),
                 'report.json': json.dumps(dict(source=self.source_name, warnings=self.warnings,
-                                               gcode_exported=True, heating=heating_report(self.job)), indent=2)}
+                                               gcode_exported=True, heating=heating_report(self.job),
+                                               travel_optimization=(asdict(self.job.travel_report)
+                                                                    if self.job.travel_report else None)), indent=2)}
 
     def display(self, base, gpu, on_progress=None):
         progress = on_progress or (lambda value, stage: None)
@@ -555,6 +558,10 @@ class ClearingSnapshot:
 
 
 def attach_clearing_snapshot(result, snapshot, gpu=False):
+    if snapshot.job.travel_report is not None:
+        report = snapshot.job.travel_report
+        result['travel_summary'] = (f'Between-pad travel: {report.before_mm:.2f} mm → {report.after_mm:.2f} mm '
+                                    f'({report.reduction_percent:.1f}% reduction)')
     if snapshot.job.heat_reports:
         parts = list(getattr(snapshot.openings, 'geoms', (snapshot.openings,)))
         reference = snapshot.job.heat_reports[0].target or max(r.peak_after for r in snapshot.job.heat_reports) or 1
@@ -1435,6 +1442,10 @@ class MainWindow(QMainWindow):
                     field = QLineEdit('' if value is None else ', '.join(map(str, value)) if isinstance(value, list) else str(value))
                     field.textChanged.connect(self.settings_edited)
                 self.fields[section, key] = field
+                if key == 'optimize_travel':
+                    field.setToolTip('Shorten travel between complete pads using their actual entry and exit points. '
+                                     'Keeps the first pad and all within-pad movements unchanged. '
+                                     'This optimizes distance; thermal separation between pads is not enforced.')
                 if section == 'mask' and key.startswith('heat_'):
                     from .thermal import ASSUMPTIONS
                     tips = {
@@ -2162,6 +2173,8 @@ class MainWindow(QMainWindow):
     @staticmethod
     def result_summary(result):
         text = result['summary']
+        if result.get('travel_summary'):
+            text += ' • ' + result['travel_summary']
         if 'generation_seconds' in result:
             text += f" • Paths calculated in {result['generation_seconds']:.1f} s"
         if 'preview_seconds' in result:
