@@ -93,6 +93,7 @@ class MaskSettings:
     feed_x: float | None = None
     feed_y: float | None = None
     travel_feed: float = 600
+    optimize_travel: bool = False
     heat_adaptation: bool = False
     heat_target: float | None = None
     heat_response_time: float = 1.0
@@ -117,6 +118,8 @@ class MaskSettings:
             raise ValueError('passes must be a positive integer')
         if type(self.finish_outline) is not bool:
             raise ValueError('finish_outline must be a boolean')
+        if type(self.optimize_travel) is not bool:
+            raise ValueError('optimize_travel must be a boolean')
         if self.interpretation not in ('Auto', 'Openings', 'Mask material'):
             raise ValueError('Invalid mask interpretation')
         if type(self.heat_adaptation) is not bool:
@@ -221,6 +224,7 @@ def generate_mask(artwork, machine, settings, profile=None, on_progress=None, *,
                                    fill, outlines))
     moves = []
     heat_reports = []
+    blocks = []
     from .thermal import adapt_opening
     for group in groups:
         checkpoint()
@@ -247,8 +251,16 @@ def generate_mask(artwork, machine, settings, profile=None, on_progress=None, *,
                                             opening_parts[group.opening_index], machine, settings)
             moves[group_start:] = adjusted
             heat_reports.append(report)
+            blocks.append(tuple(adjusted))
+    travel_report = None
+    if settings.optimize_travel:
+        from .routing import optimize_pad_order
+        progress(65, 'Optimizing between-pad travel')
+        order, travel_report = optimize_pad_order(blocks, [r.opening_index for r in heat_reports])
+        moves = [move for index in order for move in blocks[index]]
+        heat_reports = [heat_reports[index] for index in order]
     title = 'mask-removal' if inverted is None else 'inverted-clearing' if inverted else 'area-clearing'
-    job = MotionJob(machine, tuple(moves), settings.passes, title, tuple(heat_reports))
+    job = MotionJob(machine, tuple(moves), settings.passes, title, tuple(heat_reports), travel_report)
     validate_moves(job)
     warnings = list(hatch_warnings)
     if settings.heat_adaptation:

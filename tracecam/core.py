@@ -154,6 +154,7 @@ class MotionJob:
     passes: int
     title: str = 'isolation'
     heat_reports: tuple = ()
+    travel_report: object | None = None
 
 
 def generate(machine: Machine, settings: Calibration) -> Job:

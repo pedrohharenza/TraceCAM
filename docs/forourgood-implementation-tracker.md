@@ -11,6 +11,10 @@ The initial review used the transcripts supplied by the user and the current sou
 
 ## Implemented
 
+- [x] **Between-pad travel optimization.** Optional Optimize pad travel setting defaults off. Keep the first pad fixed, use actual rounded exit/entry coordinates for nearest-next routing, then apply bounded directed pair swaps. Preserve complete pad blocks, internal movements, heat adaptation, and stable opening IDs. Deterministic ties, a 200,000-evaluation budget, cancellation checkpoints, and comparison with the original prevent regressions in route length. Messages, diagnostics, projects, and sessions preserve route metrics. Tested in `tests/test_routing.py`; saved EVSE comparison in `docs/travel-optimization-comparison.json` reduces between-pad distance by 79.5% with identical pad movements. Thermal separation remains future work below; this does not optimize internal path starts or predict time/temperature.
+
+- [x] **Automatic hatch orientation per pad.** Prefer the configured angle. When an opening has no usable hatch lines after residual-fill planning and export rounding, retry only that opening at +90 degrees. Report successful retries; retain spot dimensions, finishing outlines, and actual-direction feed/power. This handles missing hatches, not coverage-gap or thermal optimization. Covered by perpendicular-fallback and outline-only pad tests in `tests/test_workspace.py`.
+
 - [x] **Cancel active generation.** Desktop Cancel operation cooperatively stops isolation, clearing, preview, and footprint jobs. Dense path/geometry loops check a per-operation cancellation event; in-flight native geometry calls finish before stopping. Cancelled and late queued results cannot become exportable, partial machining layers and isolation caches are discarded, and a fresh job can start afterward. File writes are not cancellable. Tested in `tests/test_cancellation.py`.
 
 - [x] **Per-opening heating estimates and optional software adaptation.** `opening-heat-index-v1` integrates normalized power per opening area with exponential decay over the complete rounded burn/cooling sequence. Estimates alone preserve movements. Opt-in adaptation requires an explicit target and minimum effective power, scales directional power first, then slows internal cooling travel within a configured bound. Unreachable targets produce review warnings. Burn feed, geometry, grouping, repetitions, and external rapid travel are preserved. Model defaults are illustrative; physical calibration remains below.
@@ -46,11 +50,9 @@ The initial review used the transcripts supplied by the user and the current sou
 | --- | --- | --- | --- |
 | [ ] | 2 | Physical calibration of per-pad heat adaptation | Software estimation, adaptation, and preview are implemented. Validate the empirical response time, heating target, minimum effective power, and cooling-speed bound on real resin-clearing trials. Area alone does not capture connected copper heat sinking; no physical validation is claimed. |
 | [ ] | 6 | Thermal ordering for nearby pads | Add a minimum separation between consecutive pads, especially for stencil openings. Define a fallback when no remaining pad satisfies the distance, and visualize the resulting order. |
-| [ ] | 7 | Travel optimization | Optimize pad order and path start points while preserving complete-pad processing and thermal separation rules. Current geometry iteration is not a travel optimizer. |
-| [x] | 8 | Automatic hatch orientation per pad | Prefer the configured angle. When an opening has no usable hatch lines after residual-fill planning and export rounding, retry only that opening at +90 degrees. Report successful retries; retain spot dimensions, finishing outlines, and actual-direction feed/power. This handles missing hatches, not coverage-gap or thermal optimization. |
 | [ ] | 9 | Independent outline repetitions | Allow extra outline burns for stencil cutting without repeating every fill line. Current Burn repetitions applies to each generated path; outline finishing is on/off. |
 
-Implementation dependencies: pad grouping, cooling travel, and software heat adaptation are implemented; experimental calibration is the next heat-adaptation step. Thermal ordering and shortest-travel optimization must share the same constraints.
+Implementation dependencies: pad grouping, cooling travel, and software heat adaptation are implemented; experimental calibration is the next heat-adaptation step. Between-pad distance optimization is implemented without thermal separation; future thermal ordering must restrict eligible next pads before distance optimization.
 
 ## Broader issues mentioned in Part 1
 
@@ -68,6 +70,8 @@ These were identified as future work by the author, rather than solved in these 
 - Rewriting TraceCAM in another language or replacing geometry libraries is not a requirement derived from these videos. The author's language/library discussion is separate from the functional gaps above.
 
 ## Change log
+
+- **2026-11-30:** Added optional complete-pad travel optimization, persisted route metrics, cancellation/determinism/preservation tests, and a reproducible saved-project before/after comparison (79.5% between-pad distance reduction).
 
 - **2026-11-30:** Replaced guide-based hatch trimming and gap halving with outline-first residual-fill planning and direct elliptical end-cap calculations. Added analytic gap and outline-only pad tests.
 
