@@ -78,21 +78,50 @@ class DesktopTests(unittest.TestCase):
             self.assertIn(f'Paths calculated in {expected[0]:.1f} s', summary)
             self.assertIn(f'Full preview ready in {expected[1]:.1f} s', summary)
 
-    def test_progress_bar_tracks_worker_and_ignores_stale_updates(self):
+    def test_progress_message_tracks_worker_without_changing_layout(self):
+        self.window.show()
+        self.app.processEvents()
+        geometry = self.window.workspace_splitter.geometry()
         self.window.start_generation('isolation')
         self.assertTrue(self.window.progress_timer.isActive())
-        self.assertEqual(self.window.progress.maximum(), 100)
+        self.assertIn('0%', self.window.progress_item.text())
         self.window.update_progress(self.window.revision, 40, 'Generating contour 2 of 5')
-        self.assertEqual(self.window.progress.value(), 40)
-        self.assertIn('Generating contour 2 of 5', self.window.progress.format())
+        self.assertIn('40% • Generating contour 2 of 5', self.window.progress_item.text())
+        self.window.centralWidget().layout().activate()
+        self.assertEqual(self.window.workspace_splitter.geometry(), geometry)
         self.window.update_progress(self.window.revision-1, 90, 'Outdated')
-        self.assertEqual(self.window.progress.value(), 40)
+        self.assertIn('40% • Generating contour 2 of 5', self.window.progress_item.text())
         self.wait()
         self.assertFalse(self.window.progress_timer.isActive())
-        self.assertTrue(self.window.progress.isHidden())
-        self.assertIn('Paths calculated in', self.window.summary.text())
-        self.assertIn('Path preview ready in', self.window.summary.text())
-        self.assertIn('Burn footprint not calculated', self.window.summary.text())
+        self.assertEqual(self.window.workspace_splitter.geometry(), geometry)
+        self.assertIsNone(self.window.progress_item)
+        self.assertIn('Paths calculated in', '\n'.join(self.window.issues.item(i).text() for i in range(self.window.issues.count())))
+        self.assertIn('Path preview ready in', '\n'.join(self.window.issues.item(i).text() for i in range(self.window.issues.count())))
+        self.assertIn('Burn footprint not calculated', '\n'.join(self.window.issues.item(i).text() for i in range(self.window.issues.count())))
+
+    def test_messages_preserve_history_use_colors_and_clear(self):
+        self.window.clear_messages_button.click()
+        colors = []
+        for level in ('error', 'warning', 'success', 'info'):
+            item = self.window.add_message('Example', level)
+            self.assertTrue(item.text().startswith(level.title() + ':'))
+            colors.append(item.foreground().color().name())
+        self.assertEqual(len(set(colors)), 4)
+        self.window.show_error('Failed operation')
+        self.assertEqual(self.window.issues.count(), 5)
+        self.assertIn('Failed operation', self.window.issues.item(4).text())
+        self.window.clear_messages_button.click()
+        self.assertEqual(self.window.issues.count(), 0)
+
+    def test_clear_during_progress_allows_further_updates(self):
+        self.window.start_generation('isolation')
+        self.window.clear_messages_button.click()
+        self.assertEqual(self.window.issues.count(), 0)
+        self.window.update_progress(self.window.revision, 50, 'Working')
+        self.assertEqual(self.window.issues.count(), 1)
+        self.assertIn('50%', self.window.progress_item.text())
+        self.window.update_progress(self.window.revision, 60, 'Still working')
+        self.assertEqual(self.window.issues.count(), 1)
 
     def test_cached_jobs_match_fresh_exports_and_revalidate_process_settings(self):
         from tracecam.ui import IsolationCache
@@ -152,6 +181,26 @@ class DesktopTests(unittest.TestCase):
         self.window.fields['isolation', 'feed_y'].setText('700')
         self.assertIsNone(self.window.result)
         self.assertFalse(self.window.export_button.isEnabled())
+
+    def test_mode_change_does_not_report_changed_settings(self):
+        self.window.start_generation('isolation')
+        self.wait()
+        self.window.clear_messages()
+        self.window.mode.setCurrentText('Calibration')
+        self.assertIsNone(self.window.result)
+        self.assertFalse(self.window.export_button.isEnabled())
+        self.assertEqual(self.window.issues.count(), 0)
+
+    def test_actual_setting_change_reports_stale_geometry(self):
+        self.window.start_generation('isolation')
+        self.wait()
+        self.window.clear_messages()
+        field = self.window.fields['isolation', 'feed_y']
+        field.setText(field.text())
+        self.assertEqual(self.window.issues.count(), 0)
+        field.setText('700')
+        self.assertEqual(self.window.issues.count(), 1)
+        self.assertIn('displayed geometry is stale', self.window.issues.item(0).text())
 
     def test_paths_published_before_footprint_preparation(self):
         from tracecam import ui
@@ -313,12 +362,12 @@ class DesktopTests(unittest.TestCase):
         self.window.fields['isolation', 'contour_count'].setText('1.5')
         self.window.start_generation('isolation')
         self.assertFalse(self.window.busy)
-        self.assertIn('whole number', self.window.summary.text())
+        self.assertIn('whole number', '\n'.join(self.window.issues.item(i).text() for i in range(self.window.issues.count())))
         self.window.apply_config(self.config)
         self.window.fields['isolation', 'board_width'].setText('1')
         self.window.start_generation('isolation')
         self.wait()
-        self.assertIn('board bounds', self.window.summary.text())
+        self.assertIn('board bounds', '\n'.join(self.window.issues.item(i).text() for i in range(self.window.issues.count())))
         self.assertFalse(self.window.export_button.isEnabled())
 
     def test_holes_and_orientation(self):
@@ -551,7 +600,11 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(result['warnings'])
         self.assertFalse(result['blocking_issues'])
         self.assertTrue(result['regions'])
-        self.window.issues.setCurrentRow(len(result['issues']))
+        from PySide6.QtCore import Qt
+        for row in range(self.window.issues.count()):
+            if self.window.issues.item(row).data(Qt.ItemDataRole.UserRole):
+                self.window.issues.setCurrentRow(row)
+                break
         self.assertTrue(self.window.view.layers['Problems'].isVisible())
 
     def test_invalid_feed_still_blocks_export_with_boundary_warnings(self):

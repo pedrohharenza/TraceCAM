@@ -17,7 +17,7 @@ from PySide6.QtGui import QColor, QDrag, QIcon, QImage, QKeySequence, QPainter, 
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGraphicsScene, QGridLayout,
     QGraphicsItem, QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMenu, QMenuBar, QProgressBar, QPushButton,
+    QListWidgetItem, QMainWindow, QMenu, QMenuBar, QPushButton,
     QScrollArea, QSplitter, QSplitterHandle, QToolButton, QVBoxLayout, QWidget,
 )
 from shapely.affinity import scale
@@ -1267,9 +1267,6 @@ class MainWindow(QMainWindow):
             QListWidget::item:selected { background: #d5eeea; color: #134e4a; }
             QSplitter::handle { background: #eef2f6; }
             QStatusBar { background: #e2e8f0; color: #475569; }
-            QProgressBar { border: none; background: #e2e8f0; min-height: 22px;
-                color: #243247; text-align: center; }
-            QProgressBar::chunk { background: #0f766e; }
             QToolTip { background: #243247; color: #ffffff; border: none; padding: 5px; }
         ''')
         self.setMenuBar(WorkspaceMenuBar(self))
@@ -1323,18 +1320,21 @@ class MainWindow(QMainWindow):
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 2, 9)
         left_layout.addWidget(self.mode)
+        layer_layout = QVBoxLayout()
+        layer_layout.setContentsMargins(8, 0, 0, 0)
+        left_layout.addLayout(layer_layout)
         self.source_selector = QComboBox()
         self.source_selector.setAccessibleName('Machining source layer')
         self.source_selector.currentIndexChanged.connect(self.select_source)
         self.source_label = QLabel('Machining source')
-        left_layout.addWidget(self.source_label)
-        left_layout.addWidget(self.source_selector)
+        layer_layout.addWidget(self.source_label)
+        layer_layout.addWidget(self.source_selector)
         self.boundary_label = QLabel('Boundary layer (optional; required for inverted clearing)')
         self.boundary_label.setWordWrap(True)
-        left_layout.addWidget(self.boundary_label)
+        layer_layout.addWidget(self.boundary_label)
         self.boundary_selector = QComboBox()
         self.boundary_selector.currentIndexChanged.connect(self.select_boundary)
-        left_layout.addWidget(self.boundary_selector)
+        layer_layout.addWidget(self.boundary_selector)
         self.profile_note = QLabel('Board bounds use the selected boundary.')
         self.profile_note.setWordWrap(True)
         left_layout.addWidget(self.profile_note)
@@ -1479,10 +1479,17 @@ class MainWindow(QMainWindow):
         self.layer_stack.order_changed.connect(self.sync_layer_order)
         self.sync_layer_order()
         right_layout.addWidget(self.view, 1)
-        self.summary = QLabel('Open a Gerber to begin. Calibration does not require a Gerber.')
-        self.summary.setWordWrap(True)
-        right_layout.addWidget(self.summary)
+        messages_header = QHBoxLayout()
+        messages_header.addWidget(QLabel('Messages'))
+        messages_header.addStretch()
+        self.clear_messages_button = QPushButton('Clear')
+        self.clear_messages_button.setToolTip('Clear current messages')
+        self.clear_messages_button.clicked.connect(self.clear_messages)
+        messages_header.addWidget(self.clear_messages_button)
+        right_layout.addLayout(messages_header)
+        self.progress_item = None
         self.issues = QListWidget()
+        self.issues.setAccessibleName('Messages')
         self.issues.setWordWrap(True)
         self.issues.setMaximumHeight(150)
         self.issues.currentItemChanged.connect(self.focus_issue)
@@ -1494,15 +1501,10 @@ class MainWindow(QMainWindow):
         split.setStretchFactor(1, 1)
         split.setStretchFactor(2, 0)
         split.setSizes([360, 640, 280])
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
-        self.progress.hide()
-        self.progress.setToolTip('Progress follows completed stages; it is not an estimate of remaining time.')
         self.progress_timer = QTimer(self)
         self.progress_timer.setInterval(100)
         self.progress_timer.timeout.connect(self.refresh_progress)
-        layout.addWidget(self.progress)
-        self.statusBar().showMessage('Ready. Initial machine position is unknown; no machine connection.')
+        self.add_message('Ready. Initial machine position is unknown; no machine connection.')
         # Repository defaults are convenient; installed apps also have defaults.
         example = Path(__file__).resolve().parents[1] / 'examples/isolation.json'
         if example.exists():
@@ -1514,15 +1516,17 @@ class MainWindow(QMainWindow):
         for axis in ('origin_x', 'origin_y'):
             for section, other in (('isolation', 'mask'), ('mask', 'isolation')):
                 self.fields[section, axis].textChanged.connect(self.fields[other, axis].setText)
-        self.summary.setText('Open a Gerber to begin. Calibration does not require a Gerber.')
+        self.add_message('Open a Gerber to begin. Calibration does not require a Gerber.')
 
-    def invalidate(self, *_):
+    def invalidate(self, *_, settings_changed=True):
+        had_result = self.result is not None
         self.revision += 1
         self.result = None
         if hasattr(self, 'export_button'):
             self.export_button.setEnabled(False)
             self.diagnostics_button.setEnabled(False)
-            self.summary.setText('Settings changed — displayed geometry is stale. Regenerate before export.')
+            if had_result and settings_changed:
+                self.add_message('Settings changed — displayed geometry is stale. Regenerate before export.', 'warning')
             self.refresh_footprint_controls()
 
     def refresh_footprint_controls(self):
@@ -1564,7 +1568,7 @@ class MainWindow(QMainWindow):
         self.preview_button.setEnabled(not calibration and not self.busy)
         self.preview_button.setText('Preview layers' if self.sources else 'Preview copper')
         self.generate_button.setText('Generate ' + self.mode.currentText().lower())
-        self.invalidate()
+        self.invalidate(settings_changed=False)
 
     def operation(self):
         return {'Area clearing': 'clearing', 'Inverted clearing': 'inverted'}.get(
@@ -1574,6 +1578,8 @@ class MainWindow(QMainWindow):
         return 'mask' if self.operation() in ('clearing', 'inverted') else self.operation()
 
     def select_boundary(self, index):
+        if self.boundary_index != index-1:
+            self.invalidate()
         self.boundary_index = index-1
         self.mode_changed()
 
@@ -1683,10 +1689,9 @@ class MainWindow(QMainWindow):
         if not remaining:
             self.source.clear()
         self.view.display(preview, {name: check.isChecked() for name, check in self.checks.items()}, fit=False)
-        self.issues.clear()
-        self.summary.setText(f'{removed.name} removed. ' +
+        self.add_message(f'{removed.name} removed. ' +
                              ('Generate again before export.' if remaining else 'Add Gerbers to begin.'))
-        self.statusBar().showMessage('Layer removed from the project; source file unchanged.')
+        self.add_message('Layer removed from the project; source file unchanged.')
 
     def config(self, operation=None):
         operation = operation or self.operation()
@@ -1851,7 +1856,7 @@ class MainWindow(QMainWindow):
             source_name='', source_bytes=b'', workspace=None, result=None,
             view=dict(transform=[1, 0, 0, 1, 0, 0], center=[0, 0],
                       visible={name: name != 'Travel' for name in COLORS})))
-        self.statusBar().showMessage('New workspace.')
+        self.add_message('New workspace.')
 
     def restore_last_session(self):
         if self.session_file is None:
@@ -1860,7 +1865,7 @@ class MainWindow(QMainWindow):
         try:
             restore_session(self, self.session_file)
         except Exception as error:
-            self.statusBar().showMessage(f'Could not restore previous session: {error}')
+            self.add_message(f'Could not restore previous session: {error}', 'warning')
 
     def restore_project(self, project):
         # All parsing and validation finished successfully before changing the UI.
@@ -1919,7 +1924,7 @@ class MainWindow(QMainWindow):
         self.view.setTransform(QTransform(*project['view']['transform']))
         self.view.expand_pan_area()
         self.view.centerOn(QPointF(*project['view']['center']))
-        self.statusBar().showMessage('Project opened; saved paths restored.' if result else 'Project opened.')
+        self.add_message('Project opened; saved paths restored.' if result else 'Project opened.')
 
     def start_generation(self, operation):
         if self.busy:
@@ -1959,13 +1964,12 @@ class MainWindow(QMainWindow):
         self.export_button.setEnabled(False)
         self.diagnostics_button.setEnabled(False)
         self.operation_started = perf_counter()
+        self.progress_item = None
         self.progress_stage = message
-        self.progress.setRange(0, 100 if determinate else 0)
-        self.progress.setValue(0)
+        self.progress_determinate = determinate
+        self.progress_value = 0
         self.refresh_progress()
-        self.progress.show()
         self.progress_timer.start()
-        self.statusBar().showMessage(message)
         self.worker = Worker(self.revision, function, progressive=progressive)
         self.worker.signals.paths_ready.connect(self.paths_ready)
         self.worker.signals.progress.connect(self.update_progress)
@@ -1973,14 +1977,21 @@ class MainWindow(QMainWindow):
         self.pool.start(self.worker)
 
     def refresh_progress(self):
+        if not self.busy:
+            return
         elapsed = perf_counter() - self.operation_started
-        self.progress.setFormat(f'{self.progress_stage} • {elapsed:.1f} s')
+        progress = f'{self.progress_value}% • ' if self.progress_determinate else ''
+        message = f'{progress}{self.progress_stage} • {elapsed:.1f} s'
+        if self.progress_item is None:
+            self.progress_item = self.add_message(message)
+        else:
+            self.progress_item.setText(f'Info: {message}')
 
     @Slot(int, int, str)
     def update_progress(self, revision, value, stage):
         if self.closing or revision != self.revision or not self.busy:
             return
-        self.progress.setValue(value)
+        self.progress_value = max(0, min(100, value))
         self.progress_stage = stage
         self.refresh_progress()
 
@@ -2005,27 +2016,28 @@ class MainWindow(QMainWindow):
             return
         self.paths_revision = revision
         self.view.display(result, {name: check.isChecked() for name, check in self.checks.items()})
-        self.summary.setText(self.result_summary(result) + ' • Preparing orange burn area…' +
-                             (' • G-code blocked' if result.get('blocking_issues', result['issues']) else ''))
-        self.issues.clear()
+        blocked = bool(result.get('blocking_issues', result['issues']))
+        self.add_message(self.result_summary(result) + ' • Preparing orange burn area…' +
+                         (' • G-code blocked' if blocked else ''), 'error' if blocked else 'info')
         for message in result.get('import_warnings', []):
-            self.issues.addItem(f'Import note: {message}')
+            self.add_message(f'Import note: {message}', 'warning')
         for message in result['issues']:
-            self.issues.addItem(message)
-        self.statusBar().showMessage('Isolation paths ready. Preparing orange burn area…')
+            self.add_message(message, 'error' if message in result.get('blocking_issues', result['issues']) else 'warning')
+        self.progress_stage = 'Isolation paths ready. Preparing orange burn area…'
+        self.refresh_progress()
 
     @Slot(int, object, str)
     def completed(self, revision, result, error):
         self.busy = False
         self.progress_timer.stop()
-        self.progress.hide()
+        self.progress_item = None
         self.generate_button.setEnabled(True)
         self.preview_button.setEnabled(self.operation() != 'calibration')
         if self.closing:
             self.closing = False
             QTimer.singleShot(0, self.close)
         if revision != self.revision:
-            self.statusBar().showMessage('Settings changed during processing. Generate again to use the new settings.')
+            self.add_message('Settings changed during processing. Generate again to use the new settings.')
             return
         if error:
             self.show_error(error)
@@ -2051,32 +2063,32 @@ class MainWindow(QMainWindow):
             self.start_generation('preview')
             return
         if isinstance(result, dict) and 'project_saved' in result:
-            self.statusBar().showMessage(f"Project saved to {result['project_saved']}")
+            self.add_message(f"Project saved to {result['project_saved']}", 'success')
         elif isinstance(result, str):
-            self.statusBar().showMessage(f'Exported to {result}')
+            self.add_message(f'Exported to {result}', 'success')
         else:
             self.result = result
             self.view.display(result, {name: check.isChecked() for name, check in self.checks.items()},
                               fit=not result.get('preserve_view', False) and self.paths_revision != revision)
             blocked = bool(result.get('blocking_issues', result['issues']))
-            self.summary.setText(self.result_summary(result) + (' • G-code blocked' if blocked else
-                                 ' • Review generation warnings' if result.get('warnings') else ''))
-            self.issues.clear()
+            self.add_message(self.result_summary(result) + (' • G-code blocked' if blocked else
+                             ' • Review generation warnings' if result.get('warnings') else ''),
+                             'error' if blocked else 'warning' if result.get('warnings') else 'success')
             for message in result.get('import_warnings', []):
-                self.issues.addItem(f'Import note: {message}')
+                self.add_message(f'Import note: {message}', 'warning')
             for message in result['issues']:
-                self.issues.addItem(message)
+                self.add_message(message, 'error' if message in result.get('blocking_issues', result['issues']) else 'warning')
             for index, bounds in enumerate(result['regions'], 1):
                 x0, y0, x1, y1 = bounds
-                item = QListWidgetItem(f'Location {index}: X {(x0+x1)/2:.4f}, Y {(y0+y1)/2:.4f} mm')
+                item = self.add_message(f'Location {index}: X {(x0+x1)/2:.4f}, Y {(y0+y1)/2:.4f} mm', 'warning')
                 item.setData(Qt.ItemDataRole.UserRole, bounds)
-                self.issues.addItem(item)
             if not result['issues']:
-                self.issues.addItem('Geometry checks passed. Use calibrated process settings.' if result['ready'] else 'Generate the selected operation to check paths and accessibility.')
+                self.add_message('Geometry checks passed. Use calibrated process settings.' if result['ready'] else 'Generate the selected operation to check paths and accessibility.', 'success' if result['ready'] else 'info')
             elif not result['regions']:
-                self.issues.addItem('No localized boundary available for this diagnostic; inspect the full board.')
-            self.statusBar().showMessage('G-code blocked; diagnostic preview can be saved.' if blocked else
-                                        'Ready; review isolation warnings.' if result.get('warnings') else 'Ready')
+                self.add_message('No localized boundary available for this diagnostic; inspect the full board.')
+            self.add_message('G-code blocked; diagnostic preview can be saved.' if blocked else
+                                        'Ready; review isolation warnings.' if result.get('warnings') else 'Ready',
+                                        'error' if blocked else 'warning' if result.get('warnings') else 'success')
         self.export_button.setEnabled(bool(self.result and self.result['ready']))
         self.diagnostics_button.setEnabled(bool(self.result and
                                                (self.result['artifacts'] or self.result.get('artifact_factory'))))
@@ -2122,16 +2134,26 @@ class MainWindow(QMainWindow):
     def sync_layer_order(self):
         self.view.set_layer_order(self.layer_stack.order())
 
+    def clear_messages(self):
+        self.progress_item = None
+        self.issues.clear()
+
+    def add_message(self, message, level='info'):
+        colors = {'info': '#334155', 'success': '#15803d',
+                  'warning': '#92400e', 'error': '#b91c1c'}
+        item = QListWidgetItem(f'{level.title()}: {message}')
+        item.setForeground(QColor(colors[level]))
+        self.issues.addItem(item)
+        self.issues.scrollToBottom()
+        return item
+
     def focus_issue(self, item, previous=None):
         if item and (bounds := item.data(Qt.ItemDataRole.UserRole)):
             self.checks['Problems'].setChecked(True)
             self.view.focus_bounds(bounds)
 
     def show_error(self, message):
-        self.summary.setText(message)
-        self.statusBar().showMessage('Operation failed. Adjust settings and try again.')
-        self.issues.clear()
-        self.issues.addItem(message)
+        self.add_message(f'Operation failed: {message}', 'error')
 
     def toggle_maximized(self):
         self.showNormal() if self.isMaximized() else self.showMaximized()
@@ -2189,7 +2211,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         if self.busy:
             self.closing = True
-            self.statusBar().showMessage('Finishing current operation before closing…')
+            self.add_message('Finishing current operation before closing…')
             event.ignore()
         else:
             if self.session_file is not None:

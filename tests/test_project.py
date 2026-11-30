@@ -124,13 +124,13 @@ class ProjectTests(unittest.TestCase):
         with patch('tracecam.ui.QFileDialog.getSaveFileName', return_value=(str(self.filename), '')):
             window.save_project()
             wait()
-        self.assertTrue(self.filename.exists(), window.summary.text())
+        self.assertTrue(self.filename.exists(), '\n'.join(window.issues.item(i).text() for i in range(window.issues.count())))
         window.fields['isolation', 'contour_count'].setText('2')
         with patch('tracecam.ui.QFileDialog.getOpenFileName', return_value=(str(self.filename), '')):
             window.open_project()
             wait()
         self.assertEqual(window.config(), self.config)
-        self.assertIsNotNone(window.result, window.summary.text())
+        self.assertIsNotNone(window.result, '\n'.join(window.issues.item(i).text() for i in range(window.issues.count())))
         self.assertTrue(window.export_button.isEnabled())
         self.assertFalse(window.checks['Copper'].isChecked())
         self.assertEqual(window.view.transform(), transform)
