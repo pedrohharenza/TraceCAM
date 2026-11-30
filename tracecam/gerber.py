@@ -196,7 +196,7 @@ def _shape(obj, cache, tolerance=TOLERANCE):
 
 
 def load_copper(path, *, origin=None, work_area=None):
-    raw = Path(path).read_bytes()
+    raw = path if isinstance(path, bytes) else Path(path).read_bytes()
     text = raw.decode('utf-8-sig')
     layer = GerberFile()
     parser = ArtworkParser(layer)

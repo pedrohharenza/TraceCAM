@@ -150,6 +150,7 @@ class ProjectTests(unittest.TestCase):
 
     def test_blocked_result_remains_blocked(self):
         self.config['isolation']['feed'] = .00001
+        self.config['isolation'].update(feed_x=None, feed_y=None)
         original = self.generated(defer_footprint=True)
         self.assertFalse(original['ready'])
         self.save(original)

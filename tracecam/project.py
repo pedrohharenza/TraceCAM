@@ -12,16 +12,16 @@ from PySide6.QtGui import QPainterPath
 from shapely import from_wkb
 from shapely.geometry import MultiLineString
 
-from .core import Expose, MotionJob, Travel, validate_moves
+from .core import Expose, MotionJob, Travel, validate_moves, path_exposures
 from .cli import parse_isolation_config
 from .gerber import Copper
 from .isolation import Plan
 
 FORMAT = 'TraceCAM project'
-VERSION = 1
+VERSION = 2
 RESULT_FIELDS = ('issues', 'blocking_issues', 'warnings', 'regions', 'ready', 'import_warnings',
                  'summary', 'samples', 'footprint_ready', 'generation_seconds', 'preview_seconds',
-                 'footprint_seconds', 'artifacts')
+                 'footprint_seconds', 'artifacts', 'layer_colors', 'layer_fills', 'project_operation')
 
 
 def path_bytes(path):
@@ -44,7 +44,7 @@ def read_path(data):
     return path
 
 
-def save_project(destination, config, source_name, source_bytes, result, view):
+def save_project(destination, config, source_name, source_bytes, result, view, workspace=None):
     """Write beside the destination and replace only after a complete archive."""
     from .ui import MainWindow
     MainWindow.validate_config(config)
@@ -58,6 +58,15 @@ def save_project(destination, config, source_name, source_bytes, result, view):
             manifest = dict(format=FORMAT, version=VERSION, config=config, source_name=Path(source_name).name,
                             source_sha256=sha256(source_bytes).hexdigest(), view=view)
             archive.writestr('source.gerber', source_bytes)
+            if workspace is not None:
+                workspace_meta = {k: v for k, v in workspace.items() if k != 'sources'}
+                workspace_meta['sources'] = []
+                for index, source in enumerate(workspace['sources']):
+                    entry = f'sources/{index}.gerber'
+                    archive.writestr(entry, source.data)
+                    workspace_meta['sources'].append(dict(name=source.name, entry=entry,
+                                                         sha256=sha256(source.data).hexdigest()))
+                manifest['workspace'] = workspace_meta
             if result is not None:
                 manifest['result'] = {k: result[k] for k in RESULT_FIELDS if k in result}
                 manifest['layers'] = list(result['layers'])
@@ -74,6 +83,16 @@ def save_project(destination, config, source_name, source_bytes, result, view):
                                 levels=[(t, mesh_data(m)) for t, m in mesh.levels])
                 mesh_data.counter = 0
                 manifest['meshes'] = {name: mesh_data(mesh) for name, mesh in result.get('gpu_meshes', {}).items()}
+                clearing = result.get('clearing_snapshot')
+                if clearing is not None:
+                    manifest['clearing'] = dict(title=clearing.job.title, warnings=clearing.warnings,
+                                               footprint=clearing.footprint is not None)
+                    moves = [(['travel', m.x, m.y] if isinstance(m, Travel) else
+                              ['expose', m.x, m.y, m.feed, m.power]) for m in clearing.job.moves]
+                    archive.writestr('clearing/moves.json', json.dumps(moves, allow_nan=False))
+                    archive.writestr('clearing/openings.wkb', clearing.openings.wkb)
+                    if clearing.footprint is not None:
+                        archive.writestr('clearing/footprint.wkb', clearing.footprint.wkb)
                 snapshot = result.get('isolation_snapshot')
                 if snapshot is not None:
                     copper, plan = snapshot.copper, snapshot.plan
@@ -104,7 +123,7 @@ def load_project(filename, gpu=False):
     try:
         with ZipFile(filename) as archive:
             manifest = json.loads(archive.read('project.json'))
-            if manifest.get('format') != FORMAT or manifest.get('version') != VERSION:
+            if manifest.get('format') != FORMAT or manifest.get('version') not in (1, VERSION):
                 raise ValueError('Unsupported TraceCAM project format/version')
             config = manifest['config']
             MainWindow.validate_config(config)
@@ -113,6 +132,38 @@ def load_project(filename, gpu=False):
             source = archive.read('source.gerber')
             if sha256(source).hexdigest() != manifest['source_sha256']:
                 raise ValueError('Project Gerber checksum does not match')
+            workspace = manifest.get('workspace')
+            if workspace is not None:
+                from .workspace import SourceLayer
+                import math
+                workspace = dict(workspace)
+                anchor = workspace['anchor']
+                if (len(anchor) != 2 or not all(type(v) in (int, float) and math.isfinite(v) for v in anchor)):
+                    raise ValueError('Invalid shared Gerber origin')
+                sources = []
+                for meta in workspace['sources']:
+                    data = archive.read(meta['entry'])
+                    if sha256(data).hexdigest() != meta['sha256']:
+                        raise ValueError('Project layer checksum does not match')
+                    sources.append(SourceLayer.read(meta['name'], data))
+                workspace['sources'] = sources
+                if not sources or any(type(i) is not int or not 0 <= i < len(sources)
+                                      for i in workspace['selected'].values()):
+                    raise ValueError('Invalid machining source selection')
+                # Preserve the former automatic boundary only when migrating an older project.
+                workspace.setdefault('boundary_index', next((i for i, s in enumerate(sources)
+                                                             if s.role == 'profile'), -1))
+                boundary = workspace['boundary_index']
+                if type(boundary) is not int or not -1 <= boundary < len(sources):
+                    raise ValueError('Invalid boundary layer selection')
+                for operation, values in workspace['settings'].items():
+                    MainWindow.validate_config({'machine': config['machine'], operation: values})
+            if 'mask' in config and config['mask'].get('interpretation', 'Auto') == 'Auto':
+                from .gerber import load_copper
+                artwork = load_copper(source) if source else None
+                interpretation = ('Mask material' if artwork and 'Soldermask' in artwork.file_function
+                                  and artwork.file_polarity.lower() != 'negative' else 'Openings')
+                config = {**config, 'mask': {**config['mask'], 'interpretation': interpretation}}
             view = manifest.get('view', {})
             # Reject malformed camera data before replacing the current project.
             import math
@@ -123,12 +174,18 @@ def load_project(filename, gpu=False):
                     or not isinstance(view.get('visible'), dict)
                     or not all(isinstance(k, str) and type(v) is bool for k, v in view['visible'].items())):
                 raise ValueError('Invalid project view state')
+            order = view.get('layer_order', [])
+            if (not isinstance(order, list) or not all(isinstance(name, str) for name in order)
+                    or len(set(order)) != len(order)):
+                raise ValueError('Invalid project layer order')
             result = None
             if 'result' in manifest:
                 result = {k: v for k, v in manifest['result'].items() if k in RESULT_FIELDS}
                 result.update(project_source=source, project_config=config,
                               project_operation='isolation' if 'plan' in manifest else
-                              'calibration' if 'calibration' in config else 'preview')
+                              'calibration' if 'calibration' in config else
+                              'inverted' if 'mask' in config and config['mask']['interpretation'] == 'Mask material' else
+                              'clearing' if 'mask' in config else 'preview')
                 for required in ('artifacts', 'issues', 'regions', 'ready', 'summary'):
                     if required not in result:
                         raise ValueError('Incomplete project result')
@@ -141,6 +198,9 @@ def load_project(filename, gpu=False):
                     raise ValueError('Invalid project result metadata')
                 result['layers'] = {name: read_path(archive.read(f'layers/{index}.path'))
                                     for index, name in enumerate(manifest['layers'])}
+                if workspace is not None:
+                    result['layer_fills'] = {f'Source {index+1}: {source.name}': not source.artwork.geometry.is_empty
+                                            for index, source in enumerate(workspace['sources'])}
                 def read_mesh(meta):
                     payload = archive.read(meta['entry'])
                     tiles = tuple(read_mesh(t) for t in meta['tiles'])
@@ -167,7 +227,8 @@ def load_project(filename, gpu=False):
                         coords = list(path.coords)
                         for _ in range(settings.passes):
                             moves.append(Travel(*coords[0]))
-                            moves.extend(Expose(x, y, settings.feed, settings.power) for x, y in coords[1:])
+                            moves.extend(path_exposures(coords, settings.feed, settings.power,
+                                                       settings.power_x, settings.power_y, settings.feed_x, settings.feed_y))
                     job = MotionJob(machine, tuple(moves), settings.passes)
                     meta = manifest['plan']
                     issues = list(meta['issues'])
@@ -185,7 +246,29 @@ def load_project(filename, gpu=False):
                                               None, None, gpu)
                     if not gpu and 'Burn footprint' in result['layers'] and plan.footprint is not None:
                         result['footprint_tiles'] = footprint_tiles(plan.footprint, result['layers']['Burn footprint'])
+                if 'clearing' in manifest:
+                    from .core import Machine
+                    from .ui import ClearingSnapshot, attach_clearing_snapshot
+                    meta = manifest['clearing']
+                    moves = []
+                    for move in json.loads(archive.read('clearing/moves.json')):
+                        if len(move) == 3 and move[0] == 'travel':
+                            moves.append(Travel(*move[1:]))
+                        elif len(move) == 5 and move[0] == 'expose':
+                            moves.append(Expose(*move[1:]))
+                        else:
+                            raise ValueError('Invalid clearing movement')
+                    if meta['title'] not in ('area-clearing', 'inverted-clearing', 'mask-removal'):
+                        raise ValueError('Invalid clearing operation')
+                    job = MotionJob(Machine(**config['machine']), tuple(moves), config['mask']['passes'], meta['title'])
+                    validate_moves(job)
+                    openings = from_wkb(archive.read('clearing/openings.wkb'))
+                    footprint = from_wkb(archive.read('clearing/footprint.wkb')) if meta['footprint'] else None
+                    snapshot = ClearingSnapshot(job, openings, config, manifest['source_name'], meta['warnings'], footprint)
+                    attach_clearing_snapshot(result, snapshot, gpu)
+                    if not gpu and result.get('footprint_ready') and footprint is not None:
+                        result['footprint_tiles'] = footprint_tiles(footprint, result['layers']['Burn footprint'])
             return dict(project_loaded=str(filename), config=config, source_bytes=source,
-                        source_name=manifest['source_name'], result=result, view=view)
+                        source_name=manifest['source_name'], result=result, view=view, workspace=workspace)
     except Exception as error:
         raise ValueError(f'Could not open project: {error}') from error

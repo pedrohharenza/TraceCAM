@@ -89,6 +89,42 @@ class Sample:
     power: float
 
 
+def validate_directional_power(power_x, power_y, maximum=None):
+    for name, value in (('power_x', power_x), ('power_y', power_y)):
+        if value is not None:
+            number(name, value, positive=True)
+            if round(value, 4) <= 0:
+                raise ValueError(f'{name} is too small for export precision')
+            if maximum is not None and (value > maximum or round(value, 4) > maximum):
+                raise ValueError(f'{name} exceeds machine max_power')
+
+
+def validate_directional_feed(feed_x, feed_y):
+    for name, value in (('feed_x', feed_x), ('feed_y', feed_y)):
+        if value is not None:
+            number(name, value, positive=True)
+            if round(value, 4) <= 0:
+                raise ValueError(f'{name} is too small for export precision')
+
+
+def path_exposures(points, feed, power, power_x=None, power_y=None, feed_x=None, feed_y=None):
+    """Blend axis power/feed linearly by absolute segment angle, independent of sign.
+
+    Points are the actual rounded output coordinates. Missing axis values use
+    the ordinary power/feed settings. Geometry is unchanged.
+    """
+    if power_x is None and power_y is None and feed_x is None and feed_y is None:
+        yield from (Expose(x, y, feed, power) for x, y in points[1:])
+        return
+    px = power if power_x is None else power_x
+    py = power if power_y is None else power_y
+    fx = feed if feed_x is None else feed_x
+    fy = feed if feed_y is None else feed_y
+    for (x0, y0), (x, y) in zip(points, points[1:]):
+        fraction = math.atan2(abs(y-y0), abs(x-x0)) / (math.pi/2)
+        yield Expose(x, y, fx * (1-fraction) + fy * fraction, px * (1-fraction) + py * fraction)
+
+
 @dataclass(frozen=True)
 class Job:
     machine: Machine

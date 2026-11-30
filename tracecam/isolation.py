@@ -12,7 +12,7 @@ from shapely.geometry import LineString, box
 from shapely.ops import unary_union
 from shapely import STRtree, distance, simplify, get_num_coordinates, get_coordinates
 
-from .core import Expose, MotionJob, Travel, number, validate_moves
+from .core import Expose, MotionJob, Travel, number, validate_moves, path_exposures, validate_directional_power, validate_directional_feed
 from .gerber import TOLERANCE
 
 RESOLUTION = 64
@@ -66,8 +66,14 @@ class Isolation:
     contour_offset: float
     passes: int = 1
     path_tolerance: float = 0.0005
+    power_x: float | None = None
+    power_y: float | None = None
+    feed_x: float | None = None
+    feed_y: float | None = None
 
     def __post_init__(self):
+        validate_directional_power(self.power_x, self.power_y)
+        validate_directional_feed(self.feed_x, self.feed_y)
         number('path_tolerance', self.path_tolerance)
         for field in ('board_x', 'board_y', 'origin_x', 'origin_y'):
             number(field, getattr(self, field))
@@ -122,6 +128,9 @@ def _checked_path(coords, rx, ry, copper_index, clearance, board):
     copper_bad = _clearance_violation(normalized, copper_index, clearance)
     x0, y0, x1, y1 = line.bounds
     bounds_bad = not board.covers(box(x0-rx, y0-ry, x1+rx, y1+ry))
+    if bounds_bad and not board.equals(board.envelope):
+        normalized_board = scale(board, xfact=1/rx, yfact=1/ry, origin=(0, 0))
+        bounds_bad = not normalized_board.covers(normalized) or normalized_board.boundary.distance(normalized) < 1
     return coords, line, normalized, copper_bad, bounds_bad
 
 
@@ -266,7 +275,7 @@ def with_burn_footprint(plan):
     return replace(plan, footprint=_burn_footprint(normalized_paths, rx, ry))
 
 
-def generate_isolation(copper, machine, settings, on_progress=None, *, include_footprint=True):
+def generate_isolation(copper, machine, settings, on_progress=None, *, include_footprint=True, board=None):
     progress = on_progress or (lambda value, stage: None)
     progress(10, 'Calculating laser clearance')
     s = settings
@@ -274,7 +283,9 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
         raise ValueError('Artwork contains zero-width outlines. Preview is available, but isolation requires filled shapes or strokes with a width.')
     if s.power > machine.max_power:
         raise ValueError('isolation power exceeds machine max_power')
-    board = box(s.board_x, s.board_y, s.board_x + s.board_width, s.board_y + s.board_height)
+    validate_directional_power(s.power_x, s.power_y, machine.max_power)
+    if board is None:
+        board = box(s.board_x, s.board_y, s.board_x + s.board_width, s.board_y + s.board_height)
     if not box(0, 0, machine.width, machine.height).covers(board):
         raise ValueError('board exceeds machine work area')
     if not board.covers(copper.geometry):
@@ -319,7 +330,7 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
             points = coords.tolist()
             for _ in range(s.passes):
                 moves.append(Travel(*points[0]))
-                moves.extend(Expose(x, y, s.feed, s.power) for x, y in points[1:])
+                moves.extend(path_exposures(points, s.feed, s.power, s.power_x, s.power_y, s.feed_x, s.feed_y))
     if not moves:
         raise ValueError('no isolation paths could be generated')
     # A merged outer outline can hide an inaccessible gap between two pads,
@@ -348,7 +359,10 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
     geometry_issues = tuple(dict.fromkeys(issues))
     progress(75, 'Validating isolation paths')
     try:
-        _validate_generated_paths(job, paths, s.feed, s.power)
+        if any(v is not None for v in (s.power_x, s.power_y, s.feed_x, s.feed_y)):
+            validate_moves(job)
+        else:
+            _validate_generated_paths(job, paths, s.feed, s.power)
     except ValueError as error:
         issues.append(str(error))
     return Plan(job, copper.geometry, board, tuple(paths), footprint,
