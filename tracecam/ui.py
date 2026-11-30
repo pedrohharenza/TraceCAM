@@ -14,10 +14,10 @@ from threading import Event
 from time import perf_counter
 
 from PySide6.QtCore import QEvent, QMimeData, QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QDrag, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QTransform
+from PySide6.QtGui import QActionGroup, QColor, QDrag, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QTransform
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGraphicsScene, QGridLayout,
-    QGraphicsItem, QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+    QGraphicsItem, QGraphicsItemGroup, QGraphicsPathItem, QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu, QMenuBar, QPushButton, QDialog, QTableWidget, QTableWidgetItem, QAbstractItemView,
     QScrollArea, QSplitter, QSplitterHandle, QToolButton, QVBoxLayout, QWidget,
 )
@@ -33,6 +33,7 @@ from .isolation import with_burn_footprint
 from .workspace import SourceLayer, MaskSettings, aligned_layers, board_profile, generate_mask
 from .core import path_exposures, validate_directional_power
 from .cancellation import OperationCancelled, cancellation_scope, checkpoint
+from .exposure import ExposurePreview, MODES as EXPOSURE_MODES, gradient_color
 
 
 DEFAULTS = {
@@ -41,9 +42,9 @@ DEFAULTS = {
                     laser_spot_x=0.02, laser_spot_y=0.01),
     'isolation': dict(board_x=4, board_y=4, board_width=26, board_height=36,
                       origin_x=5, origin_y=5, feed=600, feed_x=600, feed_y=600, power=200, power_x=200, power_y=200,
-                      contour_count=2, contour_offset=0.005, passes=1, path_tolerance=0.0005),
+                      contour_count=2, contour_offset=0.005, overlap_percent=None, passes=1, path_tolerance=0.0005),
     'calibration': dict(speeds=[300, 600, 900], powers=[100, 200, 300], origin_x=10,
-                        origin_y=10, square_size=5, gap=3, hatch_spacing=0.1, passes=1),
+                        origin_y=10, square_size=5, gap=3, hatch_spacing=0.1, overlap_percent=None, passes=1),
     'mask': {**asdict(MaskSettings()), 'power_x': 100, 'power_y': 100, 'feed_x': 600, 'feed_y': 600},
 }
 LABELS = {
@@ -54,6 +55,7 @@ LABELS = {
     'board_height': 'Board height (mm)', 'origin_x': 'Artwork origin X (mm)',
     'origin_y': 'Artwork origin Y (mm)', 'feed': 'Feed (mm/min)', 'power': 'Power (S)',
     'contour_count': 'Contour count', 'contour_offset': 'Contour offset (mm)',
+    'overlap_percent': 'Line overlap (%)',
     'path_tolerance': 'Path tolerance (mm; 0 disables)',
     'passes': 'Burn repetitions', 'speeds': 'Feeds (mm/min, comma separated)',
     'power_x': 'Horizontal power (S)', 'power_y': 'Vertical power (S)',
@@ -481,6 +483,7 @@ class IsolationSnapshot:
 
 
 def attach_isolation_snapshot(result, source, copper, plan, settings, cache, display_key, gpu):
+    result['exposure_preview'] = ExposurePreview.from_job(plan.job)
     snapshot = IsolationSnapshot(source, copper, plan, settings, cache, display_key)
     result['isolation_snapshot'] = snapshot
     result['artifact_factory'] = snapshot.artifacts
@@ -557,7 +560,19 @@ class ClearingSnapshot:
         return result
 
 
+def exposure_mesh(result):
+    """Reuse a prepared exposure mesh, including for legacy/default-color views."""
+    meshes = result.setdefault('gpu_meshes', {})
+    if 'Exposure' not in meshes:
+        from .gpu import line_mesh
+        meshes['Exposure'] = line_mesh(result['layers']['Exposure'], lod=True)
+    return meshes['Exposure']
+
+
 def attach_clearing_snapshot(result, snapshot, gpu=False):
+    result['exposure_preview'] = ExposurePreview.from_job(snapshot.job)
+    if gpu and 'Exposure' in result['layers']:
+        exposure_mesh(result)
     if snapshot.job.travel_report is not None:
         report = snapshot.job.travel_report
         result['travel_summary'] = (f'Between-pad travel: {report.before_mm:.2f} mm → {report.after_mm:.2f} mm '
@@ -687,7 +702,7 @@ def _prepare(source, config, operation, gpu=False, on_paths=None, cache=None, de
         layers = {'Board': painter_path(plan.board), 'Copper': painter_path(plan.copper),
                   'Problems': painter_path(plan.inaccessible)}
         layers['Exposure'], layers['Travel'] = motion_paths(plan.job)
-        result = dict(layers=layers, artifacts={},
+        result = dict(layers=layers, artifacts={}, exposure_preview=ExposurePreview.from_job(plan.job),
                     issues=list(plan.issues)+['Warning: '+w for w in plan.warnings],
                     blocking_issues=list(plan.issues), warnings=list(plan.warnings),
                     regions=problem_regions(plan.inaccessible), ready=not plan.issues,
@@ -745,6 +760,7 @@ def _prepare(source, config, operation, gpu=False, on_paths=None, cache=None, de
     exposure, travel = motion_paths(job)
     footprint_path = painter_path(footprint)
     result = dict(layers={'Exposure': exposure, 'Travel': travel, 'Burn footprint': footprint_path},
+                exposure_preview=ExposurePreview.from_job(job),
                 footprint_tiles=() if gpu else footprint_tiles(footprint, footprint_path),
                 artifacts={'calibration.gcode': gcode(job), 'calibration.svg': svg(job),
                            'settings.json': json.dumps({'machine': asdict(machine), 'calibration': asdict(settings)}, indent=2) + '\n'},
@@ -1019,6 +1035,7 @@ class BoardView(QGraphicsView):
         self.layer_order = []
         self.gpu_enabled = False
         self.last_display = None
+        self.exposure_color_mode = 'default'
         self.backend_message = 'CPU preview'
         self.coordinate_text = 'X —   Y — mm'
         if os.environ.get('TRACECAM_RENDERER', 'auto') != 'cpu' and QApplication.platformName() not in ('offscreen', 'minimal'):
@@ -1110,7 +1127,99 @@ class BoardView(QGraphicsView):
                          self.coordinate_text)
         painter.drawText(12, self.viewport().height() - 12,
                          f'Grid: {self.grid_spacing():g} mm • {self.backend_message}')
+        preview = self.last_display[0].get('exposure_preview') if self.last_display else None
+        exposure = self.layers.get('Exposure')
+        if self.exposure_color_mode != 'default' and preview is not None and exposure is not None and exposure.isVisible():
+            text = preview.legend(self.exposure_color_mode)
+            if text:
+                width = max(220, painter.fontMetrics().horizontalAdvance(text)+20)
+                painter.fillRect(QRectF(8, 8, width, 53), QColor(255, 255, 255, 235))
+                painter.drawText(16, 26, text)
+                gradient = QLinearGradient(16, 0, width, 0)
+                low, high = preview.value_range(self.exposure_color_mode)
+                for value in (0, .5, 1):
+                    gradient.setColorAt(value, gradient_color(value if high != low else 32/63))
+                painter.fillRect(QRectF(16, 35, width-16, 12), gradient)
         painter.restore()
+
+    def exposure_menu(self, parent=None):
+        menu = QMenu(parent or self)
+        group = QActionGroup(menu)
+        group.setExclusive(True)
+        result = self.last_display[0] if self.last_display else {}
+        preview = result.get('exposure_preview')
+        available = preview is not None and len(preview.segments) > 0 and 'Exposure' in result.get('layers', {})
+        for mode, label in EXPOSURE_MODES.items():
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(mode == self.exposure_color_mode)
+            action.setEnabled(mode == 'default' or available)
+            if not available and mode != 'default':
+                action.setToolTip('Generate exposure paths to show speed and power values.')
+            group.addAction(action)
+            action.triggered.connect(lambda checked=False, selected=mode: self.set_exposure_color_mode(selected))
+        return menu
+
+    def contextMenuEvent(self, event):
+        item = self.layers.get('Exposure')
+        if item is not None and item.isVisible() and self.last_display:
+            path = self.last_display[0]['layers'].get('Exposure')
+            position = self.mapToScene(event.pos())
+            radius = 5/max(abs(self.transform().m11()), .000001)
+            if path is not None and path.intersects(QRectF(position.x()-radius, position.y()-radius, 2*radius, 2*radius)):
+                menu = self.exposure_menu()
+                menu.exec(event.globalPos())
+                menu.deleteLater()
+                event.accept()
+                return
+        super().contextMenuEvent(event)
+
+    def exposure_item(self, result):
+        preview = result.get('exposure_preview')
+        if self.exposure_color_mode == 'default' or preview is None or not len(preview.segments):
+            if self.gpu_enabled:
+                from .gpu import GPUItem
+                return GPUItem(self.viewport(), exposure_mesh(result), COLORS['Exposure'], 3)
+            item = QGraphicsPathItem(result['layers']['Exposure'])
+            pen = QPen(QColor(COLORS['Exposure']))
+            pen.setCosmetic(True)
+            pen.setWidthF(3)
+            item.setPen(pen)
+            return item
+        group = QGraphicsItemGroup()
+        for color, path, mesh in preview.groups(self.exposure_color_mode, self.gpu_enabled):
+            if mesh is not None:
+                from .gpu import GPUItem
+                item = GPUItem(self.viewport(), mesh, color, 3)
+            else:
+                item = QGraphicsPathItem(path)
+                pen = QPen(QColor(color))
+                pen.setCosmetic(True)
+                pen.setWidthF(3)
+                item.setPen(pen)
+            group.addToGroup(item)
+        return group
+
+    def set_exposure_color_mode(self, mode):
+        if mode not in EXPOSURE_MODES:
+            raise ValueError('Invalid exposure color mode')
+        if mode == self.exposure_color_mode:
+            return
+        self.exposure_color_mode = mode
+        if self.last_display and 'Exposure' in self.layers:
+            # Replace only this layer; keep camera, visibility, order and paths.
+            old = self.layers['Exposure']
+            if self.gpu_enabled and self.viewport().isValid():
+                self.viewport().makeCurrent()
+                self.viewport().clear_buffers()
+                self.viewport().doneCurrent()
+            item = self.exposure_item(self.last_display[0])
+            item.setVisible(old.isVisible())
+            item.setZValue(old.zValue())
+            self.scene().removeItem(old)
+            self.scene().addItem(item)
+            self.layers['Exposure'] = item
+        self.viewport().update()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1204,7 +1313,10 @@ class BoardView(QGraphicsView):
             source_layer = name in result.get('layer_colors', {})
             filled = name in ('Copper', 'Burn footprint') or name.startswith('Heat:') or (
                 source_layer and result.get('layer_fills', {}).get(name, True))
-            if self.gpu_enabled and name in result.get('gpu_meshes', {}):
+            if name == 'Exposure':
+                item = self.exposure_item(result)
+                self.scene().addItem(item)
+            elif self.gpu_enabled and name in result.get('gpu_meshes', {}):
                 from .gpu import GPUItem
                 item = GPUItem(self.viewport(), result['gpu_meshes'][name], colors[name],
                                line_width, name == 'Travel')
@@ -1427,6 +1539,8 @@ class MainWindow(QMainWindow):
                 keys[position:position+1] = ['feed_x', 'feed_y']
             for key in keys:
                 value = defaults[key]
+                if key == 'overlap_percent':
+                    value = 50
                 if key == 'interpretation':
                     continue
                 if isinstance(value, bool):
@@ -1442,6 +1556,23 @@ class MainWindow(QMainWindow):
                     field = QLineEdit('' if value is None else ', '.join(map(str, value)) if isinstance(value, list) else str(value))
                     field.textChanged.connect(self.settings_edited)
                 self.fields[section, key] = field
+                if key in ('hatch_spacing', 'contour_offset'):
+                    # Retain original spacing for old projects and sessions;
+                    # only overlap is presented for new edits.
+                    field.setParent(content)
+                    field.hide()
+                    continue
+                if key == 'overlap_percent':
+                    field.setToolTip('Overlap across the laser burn width. 50 means half the spot width; '
+                                     '0 means touching burn widths. Must be below 100. Negative values leave gaps. '
+                                     'Uses the X/Y spot sizes and path direction automatically. '
+                                     'Blank retains legacy spacing from an older project.')
+                    legacy_key = 'contour_offset' if section == 'isolation' else 'hatch_spacing'
+                    legacy = self.fields[section, legacy_key]
+                    def update_spacing_hint(*_, target=field, source=legacy):
+                        target.setPlaceholderText(f'Legacy spacing: {source.text()} mm')
+                    legacy.textChanged.connect(update_spacing_hint)
+                    update_spacing_hint()
                 if key == 'optimize_travel':
                     field.setToolTip('Shorten travel between complete pads using their actual entry and exit points. '
                                      'Keeps the first pad and all within-pad movements unchanged. '
@@ -1559,6 +1690,11 @@ class MainWindow(QMainWindow):
             layer_layout.addWidget(swatch)
             layer_layout.addWidget(check)
             self.layer_stack.add_row(name, layer_control)
+            if name == 'Exposure':
+                for widget in (layer_control, check, swatch):
+                    widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                    widget.customContextMenuRequested.connect(
+                        lambda point, target=widget: self.show_exposure_menu(target, point))
         layers_scroll.setWidget(layers_content)
         layers_layout.addWidget(layers_scroll, 1)
         self.view = BoardView()
@@ -1598,6 +1734,7 @@ class MainWindow(QMainWindow):
                 self.apply_config(json.loads(example.read_text(encoding='utf-8')))
             except (ValueError, TypeError):
                 pass
+        self.fields['isolation', 'overlap_percent'].setText('50')
         self.mode_changed()
         for axis in ('origin_x', 'origin_y'):
             for section, other in (('isolation', 'mask'), ('mask', 'isolation')):
@@ -1984,7 +2121,7 @@ class MainWindow(QMainWindow):
             view = dict(transform=[transform.m11(), transform.m12(), transform.m21(), transform.m22(),
                                    transform.dx(), transform.dy()], center=[center.x(), center.y()],
                         visible={name: check.isChecked() for name, check in self.checks.items()},
-                        layer_order=self.layer_stack.order())
+                        layer_order=self.layer_stack.order(), exposure_color_mode=self.view.exposure_color_mode)
             name, _ = QFileDialog.getSaveFileName(self, 'Save Project',
                                                  (Path(source_name).stem or 'project')+'.tracecam',
                                                  'TraceCAM project (*.tracecam)')
@@ -2007,9 +2144,9 @@ class MainWindow(QMainWindow):
         if self.busy:
             return
         for operation in ('isolation', 'mask', 'calibration'):
-            self.apply_config({'machine': dict(DEFAULTS['machine']), operation: dict(DEFAULTS[operation])})
+            self.apply_config({'machine': dict(DEFAULTS['machine']), operation: {**DEFAULTS[operation], 'overlap_percent': 50}})
         self.selected_sources = dict.fromkeys(('isolation', 'clearing', 'inverted', 'calibration'), 0)
-        self.restore_project(dict(config={'machine': dict(DEFAULTS['machine']), 'isolation': dict(DEFAULTS['isolation'])},
+        self.restore_project(dict(config={'machine': dict(DEFAULTS['machine']), 'isolation': {**DEFAULTS['isolation'], 'overlap_percent': 50}},
             source_name='', source_bytes=b'', workspace=None, result=None,
             view=dict(transform=[1, 0, 0, 1, 0, 0], center=[0, 0],
                       visible={name: name != 'Travel' and not name.startswith('Heat:') for name in COLORS})))
@@ -2075,6 +2212,7 @@ class MainWindow(QMainWindow):
         self.paths_revision = None
         empty = dict(layers={}, artifacts={}, issues=[], regions=[], ready=False,
                      summary='Project settings restored. Generate a job to calculate paths.')
+        self.view.exposure_color_mode = project['view'].get('exposure_color_mode', 'default')
         self.completed(self.revision, result if result is not None else empty, '')
         if result is None:
             self.result = None
@@ -2335,6 +2473,12 @@ class MainWindow(QMainWindow):
     def toggle_layer(self, name, visible):
         if name in self.view.layers:
             self.view.layers[name].setVisible(visible)
+            self.view.viewport().update()
+
+    def show_exposure_menu(self, widget, point):
+        menu = self.view.exposure_menu(widget)
+        menu.exec(widget.mapToGlobal(point))
+        menu.deleteLater()
 
     def sync_layer_order(self):
         self.view.set_layer_order(self.layer_stack.order())

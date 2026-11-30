@@ -53,7 +53,7 @@ def save_session(window, destination):
     view = dict(transform=[transform.m11(), transform.m12(), transform.m21(), transform.m22(),
                            transform.dx(), transform.dy()], center=[center.x(), center.y()],
                 visible={name: check.isChecked() for name, check in window.checks.items()},
-                layer_order=window.layer_stack.order(),
+                layer_order=window.layer_stack.order(), exposure_color_mode=window.view.exposure_color_mode,
                 session=dict(version=1, fields=fields, mode=window.mode.currentText(),
                              sizes=window.workspace_splitter.sizes(),
                              machine_expanded=window.machine_toggle.isChecked()))
@@ -81,6 +81,9 @@ def restore_session(window, source):
     for section, values in state['fields'].items():
         if not isinstance(values, dict):
             raise ValueError('Invalid saved session settings')
+        if section in ('isolation', 'mask', 'calibration'):
+            # Old sessions must not inherit the new-workspace 50% default.
+            values.setdefault('overlap_percent', '')
         if section in ('isolation', 'mask'):
             for legacy in ('feed', 'power'):
                 if legacy in values:
