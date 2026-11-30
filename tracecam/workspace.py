@@ -6,9 +6,10 @@ from pathlib import Path
 import math
 
 from shapely.affinity import translate, scale, rotate
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, Point, box
 from shapely.ops import unary_union, polygonize
-from shapely.strtree import STRtree
+from shapely import get_coordinates
+from shapely.errors import GEOSException
 
 from .core import MotionJob, Travel, Expose, number, validate_moves, path_exposures, validate_directional_power, validate_directional_feed
 from .gerber import load_copper, TOLERANCE
@@ -202,14 +203,20 @@ def generate_mask(artwork, machine, settings, profile=None, on_progress=None, *,
     if not regions:
         raise ValueError('Clearing areas are too small for the configured laser spot.')
     groups = []
+    hatch_warnings = []
     for group_index, (opening_index, region) in enumerate(regions):
         checkpoint()
         progress(20 + int(40 * group_index / len(regions)),
                  f'Filling area {group_index + 1} of {len(regions)}')
         outlines = tuple(line_parts(region.boundary)) if settings.finish_outline else ()
-        fill = tuple(clearing_hatch(region, settings))
-        if outlines:
-            fill = tuple(trim_hatch_to_outline(fill, outlines, region, rx, ry))
+        fill = clearing_fill(region, outlines, settings, rx, ry)
+        if not fill:
+            alternate = replace(settings, hatch_angle=(settings.hatch_angle + 90) % 360)
+            fill = clearing_fill(region, outlines, alternate, rx, ry)
+            if fill:
+                hatch_warnings.append(
+                    f'Opening {opening_index+1}: no usable hatch lines at {settings.hatch_angle:g} degrees; '
+                    f'used the perpendicular direction ({alternate.hatch_angle:g} degrees).')
         groups.append(ClearingGroup(opening_index, region,
                                    fill, outlines))
     moves = []
@@ -243,7 +250,7 @@ def generate_mask(artwork, machine, settings, profile=None, on_progress=None, *,
     title = 'mask-removal' if inverted is None else 'inverted-clearing' if inverted else 'area-clearing'
     job = MotionJob(machine, tuple(moves), settings.passes, title, tuple(heat_reports))
     validate_moves(job)
-    warnings = []
+    warnings = list(hatch_warnings)
     if settings.heat_adaptation:
         for report in heat_reports:
             if not report.target_met:
@@ -258,6 +265,16 @@ def generate_mask(artwork, machine, settings, profile=None, on_progress=None, *,
         warnings.extend(coverage_warnings)
     progress(90, 'Clearing geometry checks complete')
     return job, openings, footprint, warnings
+
+
+def clearing_fill(region, outlines, settings, rx, ry):
+    """Place a regular safe grid, then plan its burns from outline residuals."""
+    checkpoint()
+    fill = tuple(clearing_hatch(region, settings))
+    if outlines:
+        fill = tuple(outline_residual_fill(fill, outlines, region, rx, ry))
+    return tuple(path for path in fill
+                 if len({(round(x, 4), round(y, 4)) for x, y in path.coords}) > 1)
 
 
 def outline_start_after(coords, previous):
@@ -276,108 +293,91 @@ def outline_start_after(coords, previous):
     return ring[start:] + ring[:start] + [ring[start]]
 
 
-def trim_hatch_to_outline(paths, outlines, region, rx, ry):
-    """Shorten fill ends by the spot radius, retaining geometric coverage.
+def outline_residual_fill(paths, outlines, region, rx, ry):
+    """Plan hatch endpoints from the area left uncovered by the outline.
 
-    Normalize the elliptical spot to a unit circle. The inward offset of the
-    outline supplies candidate endpoints, accounting for local boundary angle.
-    Check rounded export coordinates against the combined fill and outline
-    footprints. Update each accepted footprint before considering the next line
-    so two trims cannot both rely on coverage that the other removes. Spatial
-    queries limit the check to overlapping neighbors. The optional whole-job
-    burn-footprint preview is still calculated separately.
+    In spot-normalized coordinates the ellipse is a unit circle. Split the
+    residual into nearest-row strips, then solve capsule endpoint constraints
+    directly for each strip's vertices. No iterative inset/gap search is used.
+    The supplied paths define the regular grid and safe, hole-clipped limits.
     """
+    checkpoint()
     def normalized_export(path):
         return LineString([(round(x, 4)/rx, round(y, 4)/ry) for x, y in path.coords])
 
-    outline_burn = unary_union([normalized_export(path) for path in outlines]).buffer(1)
-    normalized_region = scale(region, xfact=1/rx, yfact=1/ry, origin=(0, 0))
-    # Leave a small geometric overlap for coordinate precision and buffer chords.
-    margin = min(.1, (TOLERANCE + .0001)/min(rx, ry))
-    inner = normalized_region.buffer(-(1-margin))
-    area_tolerance = 1e-10 / (rx*ry)
-    def covered(required, available):
-        missing = required.difference(available)
-        if missing.area <= area_tolerance:
-            return True
-        # Polygonal spot sweeps and rounded coordinates produce tiny edge
-        # slivers. Bound their width in real millimeters by the same geometry
-        # tolerance used during Gerber import and spot compensation.
-        physical_missing = scale(missing, xfact=rx, yfact=ry, origin=(0, 0))
-        physical_available = scale(available, xfact=rx, yfact=ry, origin=(0, 0))
-        return physical_missing.difference(physical_available.buffer(TOLERANCE)).area <= 1e-10
-
-    originals = [normalized_export(path) for path in paths]
-    burns = [path.buffer(1) for path in originals]
-    neighbors = STRtree(burns)
-    result = list(paths)
-    for index, (path, original) in enumerate(zip(paths, originals)):
-        checkpoint()
-        if original.length == 0:
-            continue
-        # The index uses original bounds; current footprints may have moved by
-        # one export rounding step, so slightly expand the neighbor query.
-        nearby = neighbors.query(burns[index].buffer(.0002/min(rx, ry)))
-        other_burns = unary_union([burns[i] for i in nearby if i != index])
-        required = burns[index].difference(outline_burn).difference(other_burns)
-        # Interior lines retain their lattice positions even when neighbors
-        # overlap them. Only lines outside the guide may be omitted.
-        clipped = original.intersection(inner)
-        parts = list(line_parts(clipped))
-        if parts:
-            distances = [original.project(Point(point)) for part in parts for point in (part.coords[0], part.coords[-1])]
-            start, end = min(distances), max(distances)
-        else:
-            available = unary_union([outline_burn, other_burns])
-            if covered(burns[index], available):
-                burns[index] = LineString().buffer(1)
-                result[index] = None
-                continue
-            # Keep a segment spanning the residual area that this line must
-            # cover. Account for the spot radius at both ends, then let the
-            # coverage check expand the segment if the local shape needs it.
-            x0, y0 = original.coords[0]
-            x1, y1 = original.coords[-1]
-            angle = math.degrees(math.atan2(y1-y0, x1-x0))
-            low, _, high, _ = rotate(required, -angle, origin=(x0, y0)).bounds
-            start = min(original.length/2, max(0, low-x0+1-margin))
-            end = max(original.length/2, min(original.length, high-x0-1+margin))
-        for attempt in range(12):
-            checkpoint()
-            fraction = .5 ** attempt
-            a = original.interpolate(start*fraction)
-            b = original.interpolate(original.length - (original.length-end)*fraction)
-            candidate = LineString([(round(a.x*rx, 4), round(a.y*ry, 4)),
-                                    (round(b.x*rx, 4), round(b.y*ry, 4))])
-            if candidate.length <= .0001:
-                continue
-            burn = normalized_export(candidate).buffer(1)
-            if covered(required, unary_union([burn, outline_burn, other_burns])):
-                burns[index] = burn
-                result[index] = candidate
-                break
-
-    # Union-then-buffer (used by the preview) may differ slightly from unions
-    # of individual polygonal buffers at noded intersections. Verify the final
-    # combined footprint using that same construction and restore only paths
-    # contributing to gaps wider than the existing geometry tolerance.
     outline_paths = [normalized_export(path) for path in outlines]
-    baseline = unary_union(originals + outline_paths).buffer(1)
-    for _ in range(3):
+    outline_burn = unary_union(outline_paths).buffer(1)
+    normalized_region = scale(region, 1/rx, 1/ry, origin=(0, 0))
+    # Outside the compensated center region, reachable area is already covered
+    # by its boundary sweep. Unreachable artwork corners remain footprint warnings.
+    residual = normalized_region.difference(outline_burn)
+    if residual.is_empty or not paths:
+        return
+
+    # Align the normalized spot with the parallel hatch rows. Keep the original
+    # direction and grid; only the two endpoints are calculated from the residual.
+    reference = scale(paths[0], 1/rx, 1/ry, origin=(0, 0))
+    (x0, y0), (x1, y1) = reference.coords[0], reference.coords[-1]
+    angle = math.degrees(math.atan2(y1-y0, x1-x0))
+    target = rotate(residual, -angle, origin=(0, 0))
+    lines = [rotate(scale(path, 1/rx, 1/ry, origin=(0, 0)), -angle, origin=(0, 0))
+             for path in paths]
+    rows = sorted({round((line.coords[0][1]+line.coords[-1][1])/2, 9) for line in lines})
+    row_index = {y: i for i, y in enumerate(rows)}
+    # An inscribed circle accounts for polygonal spot approximation and the
+    # maximum displacement caused by four-decimal export rounding.
+    radius = max(0, math.cos(math.pi/64) - math.hypot(.00005/rx, .00005/ry))
+    originals = [normalized_export(path) for path in paths]
+    result = []
+    for path, line in zip(paths, lines):
         checkpoint()
-        combined = unary_union([normalized_export(path) for path in result if path is not None]
-                               + outline_paths).buffer(1)
-        missing = baseline.difference(combined)
-        if covered(baseline, combined):
-            yield from (path for path in result if path is not None)
+        left, _, right, _ = line.bounds
+        y = round((line.coords[0][1]+line.coords[-1][1])/2, 9)
+        index = row_index[y]
+        low = max(y-radius, (rows[index-1]+y)/2) if index else y-radius
+        high = min(y+radius, (rows[index+1]+y)/2) if index+1 < len(rows) else y+radius
+        # Clip to the original segment's capsule as well as its row strip so
+        # hatch fragments across holes cannot acquire each other's work.
+        needed = target.intersection(box(left-radius, low, right+radius, high))
+        needed = needed.intersection(line.buffer(radius))
+        if needed.is_empty:
+            continue
+        start, end = math.inf, -math.inf
+        for vertex_index, (x, v) in enumerate(get_coordinates(needed)):
+            if vertex_index % 256 == 0:
+                checkpoint()
+            cap = math.sqrt(max(0, radius*radius - (v-y)**2))
+            start = min(start, x+cap)
+            end = max(end, x-cap)
+        # The extrema occur at polygon vertices: x+sqrt(r²-y²) is concave,
+        # and x-sqrt(r²-y²) is convex on every polygon edge.
+        start, end = max(left, min(start, right)), min(right, max(end, left))
+        if start >= end:
+            # A tiny residual can fit under one spot. Emit a short moving burn,
+            # not a zero-length exposure, within the safe original segment.
+            midpoint = (start+end)/2
+            half = .0001/min(rx, ry)
+            start, end = max(left, midpoint-half), min(right, midpoint+half)
+        candidate = scale(rotate(LineString([(start, y), (end, y)]), angle,
+                                 origin=(0, 0)), rx, ry, origin=(0, 0))
+        candidate = LineString([(round(x, 4), round(y, 4)) for x, y in candidate.coords])
+        if candidate.length > .0001:
+            result.append(candidate)
+
+    # Verify the exported result once. Preserve existing intentional wide-spacing
+    # gaps; do not claim to fill area that the original grid could not reach.
+    # Ambiguous numeric geometry or coverage loss conservatively retains the
+    # original safe paths, never a trial-and-error sequence of endpoint insets.
+    baseline = unary_union(originals + outline_paths).buffer(1)
+    combined = unary_union([normalized_export(path) for path in result] + outline_paths).buffer(1)
+    try:
+        missing = scale(baseline.difference(combined), rx, ry, origin=(0, 0))
+        available = scale(combined, rx, ry, origin=(0, 0))
+        if missing.difference(available.buffer(TOLERANCE)).area <= 1e-10:
+            yield from result
             return
-        restored = False
-        for i in neighbors.query(missing):
-            if result[i] is not paths[i] and originals[i].buffer(1).intersects(missing):
-                result[i] = paths[i]
-                restored = True
-        if not restored:
-            break
+    except GEOSException:
+        pass
     yield from paths
 
 

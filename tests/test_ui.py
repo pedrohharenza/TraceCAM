@@ -351,9 +351,39 @@ class DesktopTests(unittest.TestCase):
         self.window.paths_ready(self.window.revision, partials[0])
         self.assertNotIn('Exposure', self.window.view.layers)
 
-    def test_changed_settings_discard_worker_result(self):
+    def test_changed_settings_keep_original_worker_result_and_session(self):
+        from tracecam.session import save_session, restore_session
+        from tracecam.project import load_project
         self.window.start_generation('isolation')
         self.window.fields['isolation', 'contour_count'].setText('3')
+        self.wait()
+        self.assertIsNotNone(self.window.result)
+        self.assertTrue(self.window.export_button.isEnabled())
+        self.assertEqual(self.window.result['project_config']['isolation']['contour_count'], 1)
+        original = self.window.result['gcode_factory']()
+        self.assertEqual(self.window.fields['isolation', 'contour_count'].text(), '3')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'session.tracecam'
+            save_session(self.window, path)
+            restored = MainWindow()
+            try:
+                self.assertTrue(restore_session(restored, path))
+                self.assertEqual(restored.fields['isolation', 'contour_count'].text(), '3')
+                self.assertEqual(restored.result['gcode_factory'](), original)
+            finally:
+                restored.close()
+            path = Path(folder) / 'project.tracecam'
+            with patch('tracecam.ui.QFileDialog.getSaveFileName', return_value=(str(path), '')):
+                self.window.save_project()
+            self.wait()
+            self.assertEqual(load_project(path)['config']['isolation']['contour_count'], 1)
+        self.window.start_generation('isolation')
+        self.wait()
+        self.assertEqual(self.window.result['project_config']['isolation']['contour_count'], 3)
+
+    def test_source_change_still_discards_worker_result(self):
+        self.window.start_generation('isolation')
+        self.window.source.setText(str(self.source) + '.changed')
         self.wait()
         self.assertIsNone(self.window.result)
         self.assertFalse(self.window.export_button.isEnabled())
