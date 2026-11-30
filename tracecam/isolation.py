@@ -1,8 +1,11 @@
 """Outline isolation using an axis-aligned elliptical laser footprint."""
 
+from .cancellation import checkpoint
+
 from dataclasses import dataclass, replace
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 import math
 import os
 import numpy as np
@@ -14,42 +17,51 @@ from shapely import STRtree, distance, simplify, get_num_coordinates, get_coordi
 
 from .core import Expose, MotionJob, Travel, number, validate_moves, path_exposures, validate_directional_power, validate_directional_feed
 from .gerber import TOLERANCE
+from .spacing import validate_overlap, spot_spacing
 
 RESOLUTION = 64
 CONTOUR_TOLERANCE = 0.000025
 
 
-def _offset_contour(source, lane, offset):
+def _offset_contour(source, lane, offset, tolerance=CONTOUR_TOLERANCE):
+    checkpoint()
     # The ufunc API scales better across workers than Shapely 2.2's scalar
     # geometry method; retain the same tolerance and topology preservation.
     return simplify(source.buffer(lane*offset, quad_segs=RESOLUTION),
-        CONTOUR_TOLERANCE*4/5, preserve_topology=True).normalize()
+        tolerance*4/5, preserve_topology=True).normalize()
 
 
-def _contours(first_world, count, offset, *, workers=None):
+def _contours(first_world, count, offset, *, workers=None, tolerance=CONTOUR_TOLERANCE):
     """Calculate independent offsets concurrently, yielding in lane order."""
-    yield first_world.simplify(CONTOUR_TOLERANCE, preserve_topology=True).normalize()
+    yield first_world.simplify(tolerance, preserve_topology=True).normalize()
     if count > 1:
         # Split the existing allowance between source and final simplification.
         # Always offset this same source, never accumulate error lane by lane.
-        source = first_world.simplify(CONTOUR_TOLERANCE/5, preserve_topology=True)
+        source = first_world.simplify(tolerance/5, preserve_topology=True)
         workers = min(count-1, max(1, workers if workers is not None else min(4, os.cpu_count() or 1)))
         if workers == 1:
             for lane in range(1, count):
-                yield _offset_contour(source, lane, offset)
+                checkpoint()
+                yield _offset_contour(source, lane, offset, tolerance)
             return
         # Shapely releases the GIL in these geometry operations. Share only
         # immutable geometry, and cap pending results for large contour counts.
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='contour') as pool:
             lanes = iter(range(1, count))
-            pending = deque(pool.submit(_offset_contour, source, next(lanes), offset)
+            pending = deque(pool.submit(copy_context().run, _offset_contour, source, next(lanes), offset, tolerance)
                             for _ in range(workers))
-            while pending:
-                contour = pending.popleft().result()
-                lane = next(lanes, None)
-                if lane is not None:
-                    pending.append(pool.submit(_offset_contour, source, lane, offset))
-                yield contour
+            try:
+                while pending:
+                    checkpoint()
+                    contour = pending.popleft().result()
+                    checkpoint()
+                    lane = next(lanes, None)
+                    if lane is not None:
+                        pending.append(pool.submit(copy_context().run, _offset_contour, source, lane, offset, tolerance))
+                    yield contour
+            finally:
+                for future in pending:
+                    future.cancel()
 
 
 @dataclass(frozen=True)
@@ -63,26 +75,30 @@ class Isolation:
     feed: float
     power: float
     contour_count: int
-    contour_offset: float
+    contour_offset: float = .005
     passes: int = 1
     path_tolerance: float = 0.0005
     power_x: float | None = None
     power_y: float | None = None
     feed_x: float | None = None
     feed_y: float | None = None
+    overlap_percent: float | None = None
 
     def __post_init__(self):
+        validate_overlap(self.overlap_percent)
         validate_directional_power(self.power_x, self.power_y)
         validate_directional_feed(self.feed_x, self.feed_y)
         number('path_tolerance', self.path_tolerance)
         for field in ('board_x', 'board_y', 'origin_x', 'origin_y'):
             number(field, getattr(self, field))
-        for field in ('board_width', 'board_height', 'feed', 'power', 'contour_offset'):
+        for field in ('board_width', 'board_height', 'feed', 'power'):
             number(field, getattr(self, field), positive=True)
         if type(self.contour_count) is not int or not 1 <= self.contour_count <= 999:
             raise ValueError('contour_count must be an integer from 1 to 999')
-        if self.contour_offset < 0.0001:
-            raise ValueError('contour_offset must be at least 0.0001 mm (export precision)')
+        if self.overlap_percent is None:
+            number('contour_offset', self.contour_offset, positive=True)
+            if self.contour_offset < 0.0001:
+                raise ValueError('contour_offset must be at least 0.0001 mm (export precision)')
         if type(self.passes) is not int or not 1 <= self.passes <= 100:
             raise ValueError('passes must be an integer from 1 to 100')
 
@@ -212,6 +228,7 @@ def _path_groups(paths, count):
     """Partition whole paths spatially, balancing coordinate counts."""
     records = []
     for path in paths:
+        checkpoint()
         x0, y0, x1, y1 = path.bounds
         records.append(((x0+x1)/2, (y0+y1)/2, int(get_num_coordinates(path)), path))
 
@@ -277,6 +294,7 @@ def with_burn_footprint(plan):
 
 def generate_isolation(copper, machine, settings, on_progress=None, *, include_footprint=True, board=None):
     progress = on_progress or (lambda value, stage: None)
+    checkpoint()
     progress(10, 'Calculating laser clearance')
     s = settings
     if copper.outlines is not None and not copper.outlines.is_empty:
@@ -305,12 +323,23 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
     paths, normalized_paths, first_paths, moves = [], [], [], []
     issues = []
     collapsed_rings = []
-    for lane, expanded in enumerate(_contours(first_world, lanes, s.contour_offset)):
+    if s.overlap_percent is None:
+        contours = _contours(first_world, lanes, s.contour_offset)
+    else:
+        # In spot-normalized space one diameter is 2. Offsetting there makes
+        # every contour separation follow the elliptical footprint, including
+        # diagonal edges and curves. Keep the original first copper clearance.
+        spot_spacing(2*rx, 2*ry, 0 if ry <= rx else 90, s.overlap_percent, .0001)
+        contours = (scale(shape, xfact=rx, yfact=ry, origin=(0, 0))
+                    for shape in _contours(first_expansion, lanes, 2*(1-s.overlap_percent/100),
+                                           tolerance=CONTOUR_TOLERANCE/max(rx, ry)))
+    for lane, expanded in enumerate(contours):
+        checkpoint()
         progress(20 + int(40 * lane / lanes), f'Generating contour {lane + 1} of {lanes}')
-        # Offsets and simplification are in physical millimeters after elliptical
-        # compensation. Recheck clearance after rounding exported coordinates.
+        # Recheck clearance after rounding exported coordinates.
         rings = [ring for poly in polygons(expanded) for ring in (poly.exterior, *poly.interiors)]
         for ring in rings:
+            checkpoint()
             coords = _rounded_ring_coordinates(ring)
             if len(coords) < 4:
                 collapsed_rings.append(LineString(ring.coords))
@@ -329,6 +358,7 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
             # Movement fields must remain native Python numbers, not NumPy scalars.
             points = coords.tolist()
             for _ in range(s.passes):
+                checkpoint()
                 moves.append(Travel(*points[0]))
                 moves.extend(path_exposures(points, s.feed, s.power, s.power_x, s.power_y, s.feed_x, s.feed_y))
     if not moves:

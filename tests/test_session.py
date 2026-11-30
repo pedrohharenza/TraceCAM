@@ -107,7 +107,14 @@ class SessionTests(unittest.TestCase):
         self.path.write_bytes(b'damaged archive')
         self.restored.session_file = self.path
         self.restored.restore_last_session()
-        self.assertIn('Could not restore', self.restored.statusBar().currentMessage())
+        messages = [self.restored.issues.item(i).text() for i in range(self.restored.issues.count())]
+        self.assertTrue(any(message.startswith('Warning: Could not restore previous session:')
+                            for message in messages), messages)
+        self.assertFalse(self.restored.busy)
+        self.assertTrue(self.restored.generate_button.isEnabled())
+        # A failed restore must not prevent opening a valid session afterward.
+        self.path.write_bytes(original)
+        self.assertTrue(restore_session(self.restored, self.path))
         self.restored.session_file = None
 
     def test_close_saves_and_new_workspace_replaces_session(self):

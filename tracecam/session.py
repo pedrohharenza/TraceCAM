@@ -33,8 +33,10 @@ def save_session(window, destination):
         if window.operation() == 'inverted':
             config = {**config, 'mask': {**config['mask'], 'interpretation': 'Mask material'}}
     result = window.result
-    if result and result.get('project_config', config) != config:
-        result = None
+    if result:
+        # A running job may finish after edits. Keep its original settings
+        # alongside the raw edited fields stored separately in the session.
+        config = result.get('project_config', config)
     sources = tuple(window.sources)
     selected = window.selected_sources.get(window.operation(), 0)
     source_name = sources[selected].name if sources else ''
@@ -51,7 +53,7 @@ def save_session(window, destination):
     view = dict(transform=[transform.m11(), transform.m12(), transform.m21(), transform.m22(),
                            transform.dx(), transform.dy()], center=[center.x(), center.y()],
                 visible={name: check.isChecked() for name, check in window.checks.items()},
-                layer_order=window.layer_stack.order(),
+                layer_order=window.layer_stack.order(), exposure_color_mode=window.view.exposure_color_mode,
                 session=dict(version=1, fields=fields, mode=window.mode.currentText(),
                              sizes=window.workspace_splitter.sizes(),
                              machine_expanded=window.machine_toggle.isChecked()))
@@ -79,6 +81,9 @@ def restore_session(window, source):
     for section, values in state['fields'].items():
         if not isinstance(values, dict):
             raise ValueError('Invalid saved session settings')
+        if section in ('isolation', 'mask', 'calibration'):
+            # Old sessions must not inherit the new-workspace 50% default.
+            values.setdefault('overlap_percent', '')
         if section in ('isolation', 'mask'):
             for legacy in ('feed', 'power'):
                 if legacy in values:

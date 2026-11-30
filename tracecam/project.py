@@ -70,6 +70,12 @@ def save_project(destination, config, source_name, source_bytes, result, view, w
             if result is not None:
                 manifest['result'] = {k: result[k] for k in RESULT_FIELDS if k in result}
                 manifest['layers'] = list(result['layers'])
+                # Isolation and clearing reconstruct style data from saved
+                # movements. Calibration has no movement snapshot in old archives.
+                if result.get('exposure_preview') is not None and not (
+                        result.get('clearing_snapshot') or result.get('isolation_snapshot')):
+                    manifest['exposure_preview'] = True
+                    archive.writestr('exposure/segments.bin', result['exposure_preview'].segments.tobytes())
                 for index, path in enumerate(result['layers'].values()):
                     archive.writestr(f'layers/{index}.path', path_bytes(path))
                 # Save prepared CPU mesh bytes, never context-owned GL resources.
@@ -87,7 +93,13 @@ def save_project(destination, config, source_name, source_bytes, result, view, w
                 if clearing is not None:
                     manifest['clearing'] = dict(title=clearing.job.title, warnings=clearing.warnings,
                                                footprint=clearing.footprint is not None)
-                    moves = [(['travel', m.x, m.y] if isinstance(m, Travel) else
+                    if clearing.job.travel_report is not None:
+                        manifest['clearing']['travel_report'] = asdict(clearing.job.travel_report)
+                    if clearing.job.heat_reports:
+                        from .thermal import MODEL
+                        manifest['clearing']['heat_model'] = MODEL
+                        manifest['clearing']['heat_reports'] = [asdict(r) for r in clearing.job.heat_reports]
+                    moves = [((['travel', m.x, m.y] if m.feed is None else ['travel', m.x, m.y, m.feed]) if isinstance(m, Travel) else
                               ['expose', m.x, m.y, m.feed, m.power]) for m in clearing.job.moves]
                     archive.writestr('clearing/moves.json', json.dumps(moves, allow_nan=False))
                     archive.writestr('clearing/openings.wkb', clearing.openings.wkb)
@@ -175,6 +187,9 @@ def load_project(filename, gpu=False):
                     or not all(isinstance(k, str) and type(v) is bool for k, v in view['visible'].items())):
                 raise ValueError('Invalid project view state')
             order = view.get('layer_order', [])
+            from .exposure import MODES, ExposurePreview
+            if view.get('exposure_color_mode', 'default') not in MODES:
+                raise ValueError('Invalid exposure color mode')
             if (not isinstance(order, list) or not all(isinstance(name, str) for name in order)
                     or len(set(order)) != len(order)):
                 raise ValueError('Invalid project layer order')
@@ -198,6 +213,12 @@ def load_project(filename, gpu=False):
                     raise ValueError('Invalid project result metadata')
                 result['layers'] = {name: read_path(archive.read(f'layers/{index}.path'))
                                     for index, name in enumerate(manifest['layers'])}
+                if manifest.get('exposure_preview'):
+                    import numpy as np
+                    payload = archive.read('exposure/segments.bin')
+                    if len(payload) % 48:
+                        raise ValueError('Invalid exposure preview data')
+                    result['exposure_preview'] = ExposurePreview(np.frombuffer(payload, dtype='<f8'))
                 if workspace is not None:
                     result['layer_fills'] = {f'Source {index+1}: {source.name}': not source.artwork.geometry.is_empty
                                             for index, source in enumerate(workspace['sources'])}
@@ -252,7 +273,7 @@ def load_project(filename, gpu=False):
                     meta = manifest['clearing']
                     moves = []
                     for move in json.loads(archive.read('clearing/moves.json')):
-                        if len(move) == 3 and move[0] == 'travel':
+                        if len(move) in (3, 4) and move[0] == 'travel':
                             moves.append(Travel(*move[1:]))
                         elif len(move) == 5 and move[0] == 'expose':
                             moves.append(Expose(*move[1:]))
@@ -260,7 +281,13 @@ def load_project(filename, gpu=False):
                             raise ValueError('Invalid clearing movement')
                     if meta['title'] not in ('area-clearing', 'inverted-clearing', 'mask-removal'):
                         raise ValueError('Invalid clearing operation')
-                    job = MotionJob(Machine(**config['machine']), tuple(moves), config['mask']['passes'], meta['title'])
+                    from .thermal import HeatReport, MODEL
+                    if meta.get('heat_reports') and meta.get('heat_model') != MODEL:
+                        raise ValueError('Unsupported heating estimate model')
+                    reports = tuple(HeatReport(**r) for r in meta.get('heat_reports', []))
+                    from .routing import TravelReport
+                    travel_report = TravelReport(**meta['travel_report']) if meta.get('travel_report') else None
+                    job = MotionJob(Machine(**config['machine']), tuple(moves), config['mask']['passes'], meta['title'], reports, travel_report)
                     validate_moves(job)
                     openings = from_wkb(archive.read('clearing/openings.wkb'))
                     footprint = from_wkb(archive.read('clearing/footprint.wkb')) if meta['footprint'] else None
