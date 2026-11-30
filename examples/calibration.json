@@ -7,8 +7,8 @@
     "laser_mode": "M4",
     "max_travel_x": 220,
     "max_travel_y": 220,
-    "laser_spot_x": 0.02,
-    "laser_spot_y": 0.01
+    "laser_spot_x": 0.04,
+    "laser_spot_y": 0.08
   },
   "calibration": {
     "speeds": [300, 600, 900],

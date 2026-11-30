@@ -12,12 +12,12 @@ import sys
 import tempfile
 from time import perf_counter
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QTransform
+from PySide6.QtCore import QEvent, QMimeData, QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QDrag, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QTransform
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGraphicsScene,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGraphicsScene, QGridLayout,
     QGraphicsItem, QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMenuBar, QProgressBar, QPushButton,
+    QListWidgetItem, QMainWindow, QMenu, QMenuBar, QProgressBar, QPushButton,
     QScrollArea, QSplitter, QSplitterHandle, QToolButton, QVBoxLayout, QWidget,
 )
 from shapely.affinity import scale
@@ -29,6 +29,8 @@ from .core import Calibration, Expose, Machine, MotionJob, Travel, generate, val
 from .export import gcode, svg
 from .gerber import load_copper
 from .isolation import with_burn_footprint
+from .workspace import SourceLayer, MaskSettings, aligned_layers, board_profile, generate_mask
+from .core import path_exposures, validate_directional_power
 
 
 DEFAULTS = {
@@ -36,10 +38,11 @@ DEFAULTS = {
                     laser_mode='M4', max_travel_x=220, max_travel_y=220,
                     laser_spot_x=0.02, laser_spot_y=0.01),
     'isolation': dict(board_x=4, board_y=4, board_width=26, board_height=36,
-                      origin_x=5, origin_y=5, feed=600, power=200,
+                      origin_x=5, origin_y=5, feed=600, feed_x=600, feed_y=600, power=200, power_x=200, power_y=200,
                       contour_count=2, contour_offset=0.005, passes=1, path_tolerance=0.0005),
     'calibration': dict(speeds=[300, 600, 900], powers=[100, 200, 300], origin_x=10,
                         origin_y=10, square_size=5, gap=3, hatch_spacing=0.1, passes=1),
+    'mask': {**asdict(MaskSettings()), 'power_x': 100, 'power_y': 100, 'feed_x': 600, 'feed_y': 600},
 }
 LABELS = {
     'width': 'Work width (mm)', 'height': 'Work height (mm)', 'max_power': 'Maximum S value',
@@ -51,8 +54,12 @@ LABELS = {
     'contour_count': 'Contour count', 'contour_offset': 'Contour offset (mm)',
     'path_tolerance': 'Path tolerance (mm; 0 disables)',
     'passes': 'Burn repetitions', 'speeds': 'Feeds (mm/min, comma separated)',
+    'power_x': 'Horizontal power (S)', 'power_y': 'Vertical power (S)',
+    'feed_x': 'Horizontal feed (mm/min)', 'feed_y': 'Vertical feed (mm/min)',
     'powers': 'Powers (S, comma separated)', 'square_size': 'Square size (mm)',
     'gap': 'Gap (mm)', 'hatch_spacing': 'Hatch spacing (mm)',
+    'hatch_angle': 'Hatch angle (degrees)', 'opening_offset': 'Area adjustment (mm)',
+    'finish_outline': 'Finish area outlines', 'interpretation': 'Clearing region',
 }
 COLORS = {'Board': '#76889a', 'Copper': '#bb7b42', 'Outlines': '#bb7b42', 'Burn footprint': '#eeb252',
           'Exposure': '#db3e3e', 'Travel': '#548bc4', 'Problems': '#e52fca'}
@@ -373,8 +380,9 @@ class IsolationCache:
         machine, settings = parse_isolation_config(config)
         if settings.power > machine.max_power:
             raise ValueError('isolation power exceeds machine max_power')
+        validate_directional_power(settings.power_x, settings.power_y, machine.max_power)
         geometry_settings = {k: v for k, v in asdict(settings).items()
-                             if k not in ('feed', 'power', 'passes')}
+                             if k not in ('feed', 'power', 'passes', 'power_x', 'power_y', 'feed_x', 'feed_y')}
         key = (sha256(Path(source).read_bytes()).digest(), asdict(machine), geometry_settings)
         if key != self.key:
             copper, plan, _ = build_isolation(source, config, on_progress=on_progress,
@@ -392,7 +400,8 @@ class IsolationCache:
             coords = list(path.coords)
             for _ in range(settings.passes):
                 moves.append(Travel(*coords[0]))
-                moves.extend(Expose(x, y, settings.feed, settings.power) for x, y in coords[1:])
+                moves.extend(path_exposures(coords, settings.feed, settings.power,
+                                           settings.power_x, settings.power_y, settings.feed_x, settings.feed_y))
         job = MotionJob(machine, tuple(moves), settings.passes)
         issues = list(base.geometry_issues)
         try:
@@ -481,12 +490,113 @@ def prepare(source, config, operation, *args, **kwargs):
     return result
 
 
+class ClearingSnapshot:
+    def __init__(self, job, openings, config, source_name, warnings, footprint=None):
+        self.job, self.openings = job, openings
+        self.config, self.source_name = config, source_name
+        self.warnings = list(warnings)
+        self.footprint = footprint
+
+    def complete(self):
+        if self.footprint is None:
+            from .workspace import clearing_footprint
+            self.footprint, warnings = clearing_footprint(self.job, self.openings)
+            self.warnings = list(dict.fromkeys(self.warnings + warnings))
+        return self.footprint
+
+    def artifacts(self):
+        footprint = self.complete()
+        x0, y0, x1, y1 = self.openings.bounds
+        diagnostic = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x0-1} {-y1-1} {x1-x0+2} {y1-y0+2}">'
+                      '<g transform="scale(1,-1)">' + self.openings.svg(fill_color='#199b83') +
+                      footprint.svg(fill_color='#eeb252') + '</g></svg>')
+        return {self.job.title+'.gcode': gcode(self.job), self.job.title+'.svg': diagnostic,
+                'settings.json': json.dumps(self.config, indent=2),
+                'report.json': json.dumps(dict(source=self.source_name, warnings=self.warnings,
+                                               gcode_exported=True), indent=2)}
+
+    def display(self, base, gpu, on_progress=None):
+        progress = on_progress or (lambda value, stage: None)
+        started = perf_counter()
+        progress(0, 'Calculating burn footprint and checking coverage')
+        footprint = self.complete()
+        progress(70, 'Preparing burn-footprint preview')
+        result = dict(base, layers={**base['layers'], 'Burn footprint': painter_path(footprint)},
+                      footprint_ready=True, preserve_view=True, warnings=list(self.warnings),
+                      issues=['Warning: '+w for w in self.warnings])
+        if gpu:
+            detail = gpu_display({'layers': {'Burn footprint': result['layers']['Burn footprint']}},
+                                 {'Burn footprint': footprint})
+            result['gpu_meshes'] = {**base.get('gpu_meshes', {}), **detail.get('gpu_meshes', {})}
+            if 'gpu_error' in detail:
+                result['gpu_error'] = detail['gpu_error']
+        else:
+            result['footprint_tiles'] = footprint_tiles(footprint, result['layers']['Burn footprint'])
+        result.pop('footprint_factory', None)
+        result['footprint_seconds'] = perf_counter()-started
+        progress(100, 'Burn footprint ready')
+        return result
+
+
+def attach_clearing_snapshot(result, snapshot, gpu=False):
+    result['clearing_snapshot'] = snapshot
+    result['artifact_factory'] = snapshot.artifacts
+    result['gcode_factory'] = lambda: {snapshot.job.title+'.gcode': gcode(snapshot.job)}
+    if not result.get('footprint_ready'):
+        base = dict(result)
+        result['footprint_factory'] = lambda on_progress=None: snapshot.display(base, gpu, on_progress)
+
+
+def prepare_workspace(sources, anchor, selected, config, operation, gpu=False, on_progress=None, boundary_index=-1):
+    section = 'mask' if 'mask' in config else 'isolation'
+    settings = config[section]
+    artworks = aligned_layers(sources, anchor, (settings['origin_x'], settings['origin_y']))
+    profile = board_profile(sources, artworks, boundary_index) if boundary_index >= 0 else None
+    if operation == 'preview':
+        result = dict(layers={}, artifacts={}, issues=[], regions=[], ready=False,
+                      summary=f'{len(sources)} aligned Gerber layers. Select a machining source and generate.')
+    elif operation in ('mask', 'clearing', 'inverted'):
+        inverted = operation == 'inverted' if operation != 'mask' else None
+        job, openings, footprint, warnings = generate_mask(
+            artworks[selected], Machine(**config['machine']), MaskSettings(**settings), profile, on_progress,
+            inverted=inverted, include_footprint=False)
+        exposure, travel = motion_paths(job)
+        result = dict(layers={'Exposure': exposure, 'Travel': travel},
+                      artifacts={job.title+'.gcode': gcode(job)},
+                      issues=['Warning: '+w for w in warnings], warnings=warnings, blocking_issues=[],
+                      regions=[], ready=True, footprint_ready=False,
+                      summary=f'{job.title.replace("-", " ").title()} • {sources[selected].name} • {len(job.moves):,} movements')
+    else:
+        result = _prepare(sources[selected].name, config, 'isolation', gpu=gpu, artwork=artworks[selected],
+                          defer_exports=True, defer_footprint=True, on_progress=on_progress, board=profile)
+    overlays = {f'Source {index+1}: {source.name}': painter_path(artwork.preview_geometry)
+                for index, (source, artwork) in enumerate(zip(sources, artworks))}
+    colors = {f'Source {index+1}: {source.name}': source.color for index, source in enumerate(sources)}
+    def decorate(value):
+        value['layers'] = {**overlays, **{k: v for k, v in value['layers'].items() if k not in ('Copper', 'Outlines')}}
+        if profile is not None:
+            value['layers']['Board'] = painter_path(profile)
+        value.update(layer_colors=colors,
+                     layer_fills={f'Source {index+1}: {source.name}': not source.artwork.geometry.is_empty
+                                  for index, source in enumerate(sources)},
+                     project_source=sources[selected].data,
+                     project_config=config, project_operation=operation)
+        return value
+    decorate(result)
+    if operation in ('mask', 'clearing', 'inverted'):
+        attach_clearing_snapshot(result, ClearingSnapshot(job, openings, config, sources[selected].name, warnings), gpu)
+    if result.get('footprint_factory'):
+        factory = result['footprint_factory']
+        result['footprint_factory'] = lambda on_progress=None: decorate(factory(on_progress))
+    return result
+
+
 def _prepare(source, config, operation, gpu=False, on_paths=None, cache=None, defer_exports=False,
-            on_progress=None, defer_footprint=False):
+            on_progress=None, defer_footprint=False, artwork=None, board=None):
     """Worker-only pipeline. Returned artifacts are a snapshot of this job."""
     if operation == 'preview':
         machine, settings = parse_isolation_config(config)
-        copper = load_copper(source, origin=(settings.origin_x, settings.origin_y))
+        copper = artwork or load_copper(source, origin=(settings.origin_x, settings.origin_y))
         board = box(settings.board_x, settings.board_y, settings.board_x + settings.board_width,
                     settings.board_y + settings.board_height)
         result = dict(layers={'Board': painter_path(board), 'Copper': painter_path(copper.geometry)},
@@ -500,7 +610,14 @@ def _prepare(source, config, operation, gpu=False, on_paths=None, cache=None, de
         started = perf_counter()
         progress = on_progress or (lambda value, stage: None)
         progress(0, 'Starting isolation')
-        copper, plan, settings = (cache.build(source, config, on_progress=on_progress,
+        if artwork is not None:
+            from .isolation import generate_isolation
+            machine, settings = parse_isolation_config(config)
+            copper = artwork
+            plan = generate_isolation(copper, machine, settings, on_progress=on_progress,
+                                      include_footprint=not defer_footprint, board=board)
+        else:
+            copper, plan, settings = (cache.build(source, config, on_progress=on_progress,
                                              include_footprint=not defer_footprint) if cache is not None
                                   else build_isolation(source, config, on_progress=on_progress,
                                                        include_footprint=not defer_footprint))
@@ -613,6 +730,135 @@ class Worker(QRunnable):
             self.signals.finished.emit(self.revision, None, str(error))
 
 
+class LayerDragHandle(QLabel):
+    def __init__(self, stack, name):
+        super().__init__()
+        self.stack, self.name = stack, name
+        self.press_position = None
+        self.setFixedWidth(16)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setAccessibleName('Reorder ' + name)
+        self.setStyleSheet('color: #64748b; background: transparent;')
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor('#64748b'))
+        for x in (-2, 2):
+            for y in (-5, 0, 5):
+                painter.drawEllipse(QPointF(self.width()/2+x, self.height()/2+y), 1, 1)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.press_position = event.position().toPoint()
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if (self.press_position is not None and event.buttons() & Qt.MouseButton.LeftButton
+                and (event.position().toPoint()-self.press_position).manhattanLength() >= QApplication.startDragDistance()):
+            self.press_position = None
+            drag = QDrag(self)
+            mime = QMimeData()
+            mime.setData(self.stack.mime_type, self.name.encode())
+            drag.setMimeData(mime)
+            drag.setPixmap(self.parentWidget().grab())
+            drag.exec(Qt.DropAction.MoveAction)
+
+
+class LayerStack(QWidget):
+    order_changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('settingsPanel')
+        self.setAcceptDrops(True)
+        self.mime_type = f'application/x-tracecam-layer-{id(self)}'
+        self.rows = {}
+        self.drop_y = None
+        self.list_layout = QVBoxLayout(self)
+        self.list_layout.setContentsMargins(4, 4, 4, 4)
+        self.list_layout.setSpacing(2)
+        self.list_layout.addStretch()
+
+    def add_row(self, name, row):
+        self.rows[name] = row
+        row.setProperty('layerName', name)
+        row.layout().insertWidget(0, LayerDragHandle(self, name))
+        self.list_layout.insertWidget(self.list_layout.count()-1, row)
+
+    def remove_row(self, name):
+        row = self.rows.pop(name)
+        self.list_layout.removeWidget(row)
+        row.deleteLater()
+
+    def order(self):
+        return [self.list_layout.itemAt(index).widget().property('layerName')
+                for index in range(self.list_layout.count()-1)]
+
+    def set_order(self, names):
+        ordered = list(dict.fromkeys([name for name in names if name in self.rows] + self.order()))
+        for index, name in enumerate(ordered):
+            self.list_layout.removeWidget(self.rows[name])
+            self.list_layout.insertWidget(index, self.rows[name])
+        self.order_changed.emit()
+
+    def drop_target(self, y):
+        return next((name for name in self.order()
+                     if not self.rows[name].isHidden() and y < self.rows[name].geometry().center().y()), None)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat(self.mime_type):
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event):
+        if not event.mimeData().hasFormat(self.mime_type):
+            return
+        target = self.drop_target(event.position().y())
+        visible = [row for row in self.rows.values() if not row.isHidden()]
+        self.drop_y = (self.rows[target].y()-1 if target else
+                       max((row.geometry().bottom()+1 for row in visible), default=4))
+        self.update()
+        parent = self.parentWidget()
+        while parent is not None and not isinstance(parent, QScrollArea):
+            parent = parent.parentWidget()
+        if parent is not None:
+            y = self.mapTo(parent.viewport(), event.position().toPoint()).y()
+            bar = parent.verticalScrollBar()
+            if y < 24:
+                bar.setValue(bar.value()-12)
+            elif y > parent.viewport().height()-24:
+                bar.setValue(bar.value()+12)
+        event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event):
+        self.drop_y = None
+        self.update()
+
+    def dropEvent(self, event):
+        if not event.mimeData().hasFormat(self.mime_type):
+            return
+        name = bytes(event.mimeData().data(self.mime_type)).decode()
+        if name not in self.rows:
+            return
+        target = self.drop_target(event.position().y())
+        if target != name:
+            names = [key for key in self.order() if key != name]
+            names.insert(names.index(target) if target in names else len(names), name)
+            self.set_order(names)
+        self.drop_y = None
+        self.update()
+        event.acceptProposedAction()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.drop_y is not None:
+            painter = QPainter(self)
+            painter.setPen(QPen(QColor('#18a66c'), 2))
+            painter.drawLine(4, self.drop_y, self.width()-4, self.drop_y)
+
+
 class WorkspaceMenuBar(QMenuBar):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.actionAt(event.position().toPoint()) is None:
@@ -664,16 +910,16 @@ class OperationSelector(QWidget):
         super().__init__()
         self.setObjectName('operationSelector')
         self.setAccessibleName('Operation')
-        layout = QHBoxLayout(self)
+        layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.group = QButtonGroup(self)
-        for index, name in enumerate(('Isolation', 'Calibration')):
+        for index, name in enumerate(('Isolation', 'Area clearing', 'Inverted clearing', 'Calibration')):
             button = QPushButton(name)
             button.setObjectName('operation' + name)
             button.setCheckable(True)
             self.group.addButton(button, index)
-            layout.addWidget(button, 1)
+            layout.addWidget(button, index // 2, index % 2)
         self.group.button(0).setChecked(True)
         self.group.idToggled.connect(self._selection_changed)
 
@@ -685,6 +931,8 @@ class OperationSelector(QWidget):
         return self.group.checkedButton().text()
 
     def setCurrentText(self, text):
+        if text == 'Mask removal':
+            text = 'Area clearing'
         for button in self.group.buttons():
             if button.text() == text:
                 button.setChecked(True)
@@ -710,6 +958,7 @@ class BoardView(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setMouseTracking(True)
         self.layers = {}
+        self.layer_order = []
         self.gpu_enabled = False
         self.last_display = None
         self.backend_message = 'CPU preview'
@@ -862,6 +1111,14 @@ class BoardView(QGraphicsView):
                        Qt.AspectRatioMode.KeepAspectRatio)
         self.expand_pan_area()
 
+    def set_layer_order(self, names):
+        self.layer_order = list(names)
+        order = list(dict.fromkeys(self.layer_order + list(reversed(self.layers))))
+        for index, name in enumerate(order):
+            if name in self.layers:
+                self.layers[name].setZValue(len(order)-index)
+        self.viewport().update()
+
     def display(self, result, visible, *, fit=True):
         center = self.mapToScene(self.viewport().rect().center())
         self.last_display = (result, dict(visible))
@@ -874,10 +1131,11 @@ class BoardView(QGraphicsView):
             self.viewport().doneCurrent()
         self.scene().clear()
         self.layers = {}
-        for name in COLORS:
+        colors = {**COLORS, **result.get('layer_colors', {})}
+        for name in (*result.get('layer_colors', {}), *COLORS):
             if name not in result['layers']:
                 continue
-            pen = QPen(QColor(COLORS[name]))
+            pen = QPen(QColor(colors[name]))
             pen.setCosmetic(True)
             # Logical screen pixels, independent of zoom or machine geometry.
             # A single-pixel antialiased stroke can fade between pixel centers.
@@ -885,10 +1143,12 @@ class BoardView(QGraphicsView):
             pen.setWidthF(line_width)
             if name == 'Travel':
                 pen.setStyle(Qt.PenStyle.DashLine)
-            filled = name in ('Copper', 'Burn footprint')
+            source_layer = name in result.get('layer_colors', {})
+            filled = name in ('Copper', 'Burn footprint') or (
+                source_layer and result.get('layer_fills', {}).get(name, True))
             if self.gpu_enabled and name in result.get('gpu_meshes', {}):
                 from .gpu import GPUItem
-                item = GPUItem(self.viewport(), result['gpu_meshes'][name], COLORS[name],
+                item = GPUItem(self.viewport(), result['gpu_meshes'][name], colors[name],
                                line_width, name == 'Travel')
                 self.scene().addItem(item)
             elif name == 'Burn footprint' and result.get('footprint_tiles'):
@@ -897,11 +1157,15 @@ class BoardView(QGraphicsView):
             else:
                 item = self.scene().addPath(result['layers'][name], QPen(Qt.PenStyle.NoPen) if filled else pen)
                 if filled:
-                    item.setBrush(QColor(COLORS[name]))
+                    item.setBrush(QColor(colors[name]))
+            if source_layer and filled:
+                item.setOpacity(.8)
             item.setVisible(visible.get(name, True))
             self.layers[name] = item
+        self.set_layer_order(self.layer_order)
         for index, x, y in result.get('samples', []):
             label = self.scene().addSimpleText(f'#{index}')
+            label.setZValue(len(self.layers) + len(self.layer_order) + 1)
             label.setPos(x, -y)
             label.setScale(.12)
         bounds = self.scene().itemsBoundingRect().adjusted(-5, -5, 5, 5)
@@ -931,9 +1195,14 @@ class MainWindow(QMainWindow):
         self.paths_revision = None
         self.isolation_cache = IsolationCache()
         self.project_directory = None
+        self.session_file = None  # Enabled by the application entry point.
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
         self.fields = {}
+        self.sources = []
+        self.source_anchor = None
+        self.selected_sources = {'isolation': 0, 'clearing': 0, 'inverted': 0}
+        self.boundary_index = -1
         palette = QPalette()
         for role, color in (
             (QPalette.ColorRole.Window, '#eef2f6'),
@@ -1026,12 +1295,14 @@ class MainWindow(QMainWindow):
             controls_layout.addWidget(button)
         self.menuBar().setCornerWidget(self.window_controls, Qt.Corner.TopRightCorner)
         file_menu = self.menuBar().addMenu('&File')
+        file_menu.addAction('&New workspace', self.new_workspace)
+        file_menu.addSeparator()
         open_project_action = file_menu.addAction('&Open Project…', self.open_project)
         open_project_action.setShortcut(QKeySequence.StandardKey.Open)
         save_project_action = file_menu.addAction('&Save Project…', self.save_project)
         save_project_action.setShortcut(QKeySequence.StandardKey.Save)
         file_menu.addSeparator()
-        file_menu.addAction('Open &Gerber…', self.open_gerber)
+        file_menu.addAction('Add &Gerbers…', self.open_gerber)
         file_menu.addSeparator()
         file_menu.addAction('&Load settings…', self.load_settings)
         file_menu.addAction('Save se&ttings…', self.save_settings)
@@ -1045,12 +1316,28 @@ class MainWindow(QMainWindow):
         self.source.hide()
         self.source.textChanged.connect(self.invalidate)
         split = SettingsSplitter()
+        self.workspace_splitter = split
         layout.addWidget(split, 1)
         left = QWidget()
         left.setMinimumWidth(300)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 2, 9)
         left_layout.addWidget(self.mode)
+        self.source_selector = QComboBox()
+        self.source_selector.setAccessibleName('Machining source layer')
+        self.source_selector.currentIndexChanged.connect(self.select_source)
+        self.source_label = QLabel('Machining source')
+        left_layout.addWidget(self.source_label)
+        left_layout.addWidget(self.source_selector)
+        self.boundary_label = QLabel('Boundary layer (optional; required for inverted clearing)')
+        self.boundary_label.setWordWrap(True)
+        left_layout.addWidget(self.boundary_label)
+        self.boundary_selector = QComboBox()
+        self.boundary_selector.currentIndexChanged.connect(self.select_boundary)
+        left_layout.addWidget(self.boundary_selector)
+        self.profile_note = QLabel('Board bounds use the selected boundary.')
+        self.profile_note.setWordWrap(True)
+        left_layout.addWidget(self.profile_note)
         settings_scroll = QScrollArea()
         settings_scroll.viewport().setObjectName('settingsViewport')
         settings_scroll.setWidgetResizable(True)
@@ -1074,14 +1361,27 @@ class MainWindow(QMainWindow):
             content = QWidget()
             content.setObjectName('settingsPanel')
             form = QFormLayout(content)
-            for key, value in defaults.items():
-                if key in ('controller', 'laser_mode'):
+            keys = [key for key in defaults if key not in ('power_x', 'power_y', 'feed_x', 'feed_y')]
+            if section in ('isolation', 'mask'):
+                position = keys.index('power')
+                keys[position:position+1] = ['power_x', 'power_y']
+                position = keys.index('feed')
+                keys[position:position+1] = ['feed_x', 'feed_y']
+            for key in keys:
+                value = defaults[key]
+                if key == 'interpretation':
+                    continue
+                if isinstance(value, bool):
+                    field = QCheckBox()
+                    field.setChecked(value)
+                    field.toggled.connect(self.invalidate)
+                elif key in ('controller', 'laser_mode'):
                     field = QComboBox()
                     field.addItems(['grbl-1.1'] if key == 'controller' else ['M3', 'M4'])
                     field.setCurrentText(value)
                     field.currentTextChanged.connect(self.invalidate)
                 else:
-                    field = QLineEdit(', '.join(map(str, value)) if isinstance(value, list) else str(value))
+                    field = QLineEdit('' if value is None else ', '.join(map(str, value)) if isinstance(value, list) else str(value))
                     field.textChanged.connect(self.invalidate)
                 self.fields[section, key] = field
                 form.addRow(LABELS.get(key, key.replace('_', ' ').title()), field)
@@ -1100,7 +1400,7 @@ class MainWindow(QMainWindow):
         self.preview_button = QPushButton('Preview copper')
         self.preview_button.clicked.connect(lambda: self.start_generation('preview'))
         self.generate_button = QPushButton('Generate isolation')
-        self.generate_button.clicked.connect(lambda: self.start_generation(self.mode.currentText().lower()))
+        self.generate_button.clicked.connect(lambda: self.start_generation(self.operation()))
         self.generate_button.setObjectName('generate')
         actions_layout.addWidget(self.preview_button)
         actions_layout.addWidget(self.generate_button)
@@ -1137,13 +1437,17 @@ class MainWindow(QMainWindow):
         layers_layout.addWidget(layers_heading)
         layers_scroll = QScrollArea()
         layers_scroll.setWidgetResizable(True)
-        layers_content = QWidget()
-        layers_content.setObjectName('settingsPanel')
-        layer_list = QVBoxLayout(layers_content)
+        layers_content = LayerStack()
+        self.layer_stack = layers_content
+        layer_list = layers_content.list_layout
+        self.layer_list = layer_list
         layer_list.setContentsMargins(4, 4, 4, 4)
         layer_list.setSpacing(2)
         self.checks = {}
-        for name, color in COLORS.items():
+        self.source_checks = {}
+        self.source_rows = []
+        self.layer_rows = {}
+        for name, color in reversed(COLORS.items()):
             check = QCheckBox('Artwork' if name == 'Copper' else name)
             checked_icon = (Path(__file__).parent / 'assets/checkbox-checked.svg').as_posix()
             check.setStyleSheet(f'''
@@ -1157,6 +1461,7 @@ class MainWindow(QMainWindow):
             check.toggled.connect(lambda checked, layer=name: self.toggle_layer(layer, checked))
             self.checks[name] = check
             layer_control = QWidget()
+            self.layer_rows[name] = layer_control
             layer_layout = QHBoxLayout(layer_control)
             layer_layout.setContentsMargins(6, 7, 6, 7)
             layer_layout.setSpacing(8)
@@ -1167,11 +1472,12 @@ class MainWindow(QMainWindow):
             swatch.setToolTip(f'{name} preview color')
             layer_layout.addWidget(swatch)
             layer_layout.addWidget(check)
-            layer_list.addWidget(layer_control)
-        layer_list.addStretch()
+            self.layer_stack.add_row(name, layer_control)
         layers_scroll.setWidget(layers_content)
         layers_layout.addWidget(layers_scroll, 1)
         self.view = BoardView()
+        self.layer_stack.order_changed.connect(self.sync_layer_order)
+        self.sync_layer_order()
         right_layout.addWidget(self.view, 1)
         self.summary = QLabel('Open a Gerber to begin. Calibration does not require a Gerber.')
         self.summary.setWordWrap(True)
@@ -1205,6 +1511,9 @@ class MainWindow(QMainWindow):
             except (ValueError, TypeError):
                 pass
         self.mode_changed()
+        for axis in ('origin_x', 'origin_y'):
+            for section, other in (('isolation', 'mask'), ('mask', 'isolation')):
+                self.fields[section, axis].textChanged.connect(self.fields[other, axis].setText)
         self.summary.setText('Open a Gerber to begin. Calibration does not require a Gerber.')
 
     def invalidate(self, *_):
@@ -1219,7 +1528,7 @@ class MainWindow(QMainWindow):
     def refresh_footprint_controls(self):
         if not hasattr(self, 'footprint_button'):
             return
-        isolation = self.mode.currentText() == 'Isolation'
+        isolation = self.operation() != 'calibration'
         self.footprint_button.setVisible(isolation)
         self.footprint_button.setEnabled(bool(isolation and not self.busy and self.result
                                               and self.result.get('footprint_factory')))
@@ -1238,25 +1547,170 @@ class MainWindow(QMainWindow):
 
     def mode_changed(self, *_):
         calibration = self.mode.currentText() == 'Calibration'
-        self.settings_panels['isolation'].setVisible(not calibration)
-        self.settings_panels['calibration'].setVisible(calibration)
+        for section in ('isolation', 'mask', 'calibration'):
+            self.settings_panels[section].setVisible(section == self.settings_section())
         self.operation_heading.setText(self.mode.currentText() + ' settings')
+        self.refresh_source_selector()
+        self.source_selector.setVisible(not calibration)
+        self.source_label.setVisible(not calibration)
+        self.boundary_selector.setVisible(not calibration)
+        self.boundary_label.setVisible(not calibration)
+        has_profile = self.boundary_index >= 0
+        self.profile_note.setVisible(not calibration and has_profile)
+        for key in ('board_x', 'board_y', 'board_width', 'board_height'):
+            self.fields['isolation', key].setEnabled(not has_profile)
         self.source.setEnabled(not calibration)
         self.preview_button.setVisible(not calibration)
         self.preview_button.setEnabled(not calibration and not self.busy)
-        self.generate_button.setText('Generate calibration' if calibration else 'Generate isolation')
+        self.preview_button.setText('Preview layers' if self.sources else 'Preview copper')
+        self.generate_button.setText('Generate ' + self.mode.currentText().lower())
         self.invalidate()
 
-    def config(self):
-        operation = self.mode.currentText().lower()
+    def operation(self):
+        return {'Area clearing': 'clearing', 'Inverted clearing': 'inverted'}.get(
+            self.mode.currentText(), self.mode.currentText().lower())
+
+    def settings_section(self):
+        return 'mask' if self.operation() in ('clearing', 'inverted') else self.operation()
+
+    def select_boundary(self, index):
+        self.boundary_index = index-1
+        self.mode_changed()
+
+    def select_source(self, index):
+        if index >= 0 and self.sources:
+            # One shared machining source, including switches through Calibration.
+            self.selected_sources = dict.fromkeys(('isolation', 'clearing', 'inverted', 'calibration'), index)
+            self.invalidate()
+
+    def refresh_source_selector(self):
+        self.source_selector.blockSignals(True)
+        self.source_selector.clear()
+        for source in self.sources:
+            self.source_selector.addItem(f'{source.name} ({source.role})')
+        self.source_selector.setCurrentIndex(self.selected_sources.get(self.operation(), 0))
+        self.source_selector.blockSignals(False)
+        self.boundary_selector.blockSignals(True)
+        self.boundary_selector.clear()
+        self.boundary_selector.addItem('None')
+        self.boundary_selector.addItems([source.name for source in self.sources])
+        self.boundary_selector.setCurrentIndex(self.boundary_index + 1)
+        self.boundary_selector.blockSignals(False)
+
+    def install_sources(self, sources, anchor=None):
+        previous_order = self.layer_stack.order()
+        visibility = {(source.name, source.artwork.source_hash):
+                      self.source_checks[f'Source {index+1}: {source.name}'].isChecked()
+                      for index, source in enumerate(self.sources)}
+        for key, check in self.source_checks.items():
+            self.checks.pop(key, None)
+            self.layer_stack.remove_row(key)
+        self.source_checks = {}
+        self.source_rows = []
+        self.sources = sources
+        self.source_anchor = anchor
+        if sources and anchor is None:
+            self.source_anchor = (min(s.artwork.source_bounds[0] for s in sources),
+                                  min(s.artwork.source_bounds[1] for s in sources))
+        for index, source in enumerate(sources):
+            key = f'Source {index+1}: {source.name}'
+            check = QCheckBox(f'{source.name} ({source.role})')
+            check.setChecked(visibility.get((source.name, source.artwork.source_hash), True))
+            checked_icon = (Path(__file__).parent / 'assets/checkbox-checked.svg').as_posix()
+            check.setStyleSheet(f'''QCheckBox {{ color: #334155; spacing: 6px; background: white; }}
+                QCheckBox::indicator {{ width: 16px; height: 16px; background: white;
+                    border: 1px solid #64748b; }}
+                QCheckBox::indicator:checked {{ image: url("{checked_icon}"); }}''')
+            check.toggled.connect(lambda visible, name=key: self.toggle_layer(name, visible))
+            self.source_checks[key] = self.checks[key] = check
+            row = QWidget()
+            row.setStyleSheet('background: white;')
+            row.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            row.customContextMenuRequested.connect(
+                lambda point, widget=row, source_index=index: self.show_source_menu(widget, point, source_index))
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(6, 7, 6, 7)
+            row_layout.setSpacing(8)
+            swatch = QLabel()
+            swatch.setFixedSize(12, 12)
+            swatch.setStyleSheet(f'background: {source.color};')
+            row_layout.addWidget(swatch)
+            row_layout.addWidget(check)
+            self.source_rows.append(row)
+            self.layer_stack.add_row(key, row)
+        for key in ('Copper', 'Outlines'):
+            self.layer_rows[key].setVisible(not sources)
+        new_sources = [key for key in reversed(self.source_checks) if key not in previous_order]
+        self.layer_stack.set_order(previous_order + new_sources)
+        self.refresh_source_selector()
+        self.mode_changed()
+
+    def show_source_menu(self, row, point, index):
+        menu = QMenu(self)
+        delete = menu.addAction('Delete')
+        delete.setEnabled(not self.busy)
+        delete.triggered.connect(lambda: self.delete_source(index))
+        menu.exec(row.mapToGlobal(point))
+        menu.deleteLater()
+
+    def delete_source(self, index):
+        if self.busy or not 0 <= index < len(self.sources):
+            return
+        removed = self.sources[index]
+        remaining = [source for i, source in enumerate(self.sources) if i != index]
+        keys = {f'Source {old+1}: {source.name}': f'Source {new+1}: {source.name}'
+                for new, (old, source) in enumerate((i, s) for i, s in enumerate(self.sources) if i != index)}
+        order = [keys.get(key, key) for key in self.layer_stack.order()
+                 if key != f'Source {index+1}: {removed.name}']
+        displayed = self.view.last_display[0] if self.view.last_display else {}
+        preview = {'layers': {new: displayed.get('layers', {})[old] for old, new in keys.items()
+                              if old in displayed.get('layers', {})},
+                   'layer_colors': {keys[old]: color for old, color in displayed.get('layer_colors', {}).items()
+                                    if old in keys},
+                   'layer_fills': {keys[old]: fill for old, fill in displayed.get('layer_fills', {}).items()
+                                   if old in keys}}
+        for operation, selected in self.selected_sources.items():
+            if selected == index:
+                self.selected_sources[operation] = 0
+            elif selected > index:
+                self.selected_sources[operation] = selected-1
+        if self.boundary_index == index:
+            self.boundary_index = -1
+        elif self.boundary_index > index:
+            self.boundary_index -= 1
+        self.install_sources(remaining, self.source_anchor if remaining else None)
+        self.layer_stack.set_order(order)
+        if not remaining:
+            self.source.clear()
+        self.view.display(preview, {name: check.isChecked() for name, check in self.checks.items()}, fit=False)
+        self.issues.clear()
+        self.summary.setText(f'{removed.name} removed. ' +
+                             ('Generate again before export.' if remaining else 'Add Gerbers to begin.'))
+        self.statusBar().showMessage('Layer removed from the project; source file unchanged.')
+
+    def config(self, operation=None):
+        operation = operation or self.operation()
+        inverted = operation == 'inverted'
+        if operation in ('clearing', 'inverted'):
+            operation = 'mask'
         config = {}
         for section in ('machine', operation):
             values = {}
             for key, default in DEFAULTS[section].items():
+                if key in ('power', 'feed') and section in ('isolation', 'mask'):
+                    continue
+                if key == 'interpretation':
+                    values[key] = 'Mask material' if inverted else 'Openings'
+                    continue
                 field = self.fields[section, key]
+                if isinstance(field, QCheckBox):
+                    values[key] = field.isChecked()
+                    continue
                 text = field.currentText() if isinstance(field, QComboBox) else field.text().strip()
                 try:
-                    if isinstance(default, str):
+                    if default is None and not text:
+                        value = None
+                    elif isinstance(default, str):
                         value = text
                     elif isinstance(default, list):
                         value = [float(v.strip()) for v in text.split(',')]
@@ -1268,13 +1722,24 @@ class MainWindow(QMainWindow):
                     raise ValueError(f'{LABELS.get(key, key)}: enter a valid number' +
                                      (' (whole number required)' if key in ('contour_count', 'passes') else '')) from None
                 values[key] = value
+            if section in ('isolation', 'mask'):
+                # Retain the legacy schema field for older readers. Both axis
+                # values are explicit, so generation never needs this fallback.
+                values['power'] = values['power_y']
+                values['feed'] = values['feed_y']
             config[section] = values
         self.validate_config(config)
         return config
 
     @staticmethod
     def validate_config(config):
-        if 'isolation' in config:
+        if isinstance(config, dict) and set(config) == {'machine', 'mask'}:
+            try:
+                Machine(**config['machine'])
+                MaskSettings(**config['mask'])
+            except TypeError as error:
+                raise ValueError(f'invalid configuration fields: {error}') from error
+        elif 'isolation' in config:
             parse_isolation_config(config)
         elif isinstance(config, dict) and set(config) == {'machine', 'calibration'}:
             try:
@@ -1283,28 +1748,38 @@ class MainWindow(QMainWindow):
             except TypeError as error:
                 raise ValueError(f'invalid configuration fields: {error}') from error
         else:
-            raise ValueError('Expected machine and isolation or calibration settings')
+            raise ValueError('Expected machine and isolation, mask, or calibration settings')
 
     def apply_config(self, config):
         self.validate_config(config)  # Do not partially apply invalid files.
-        self.mode.setCurrentText('Isolation' if 'isolation' in config else 'Calibration')
+        mode = ('Isolation' if 'isolation' in config else
+                'Inverted clearing' if 'mask' in config and config['mask'].get('interpretation') == 'Mask material' else
+                'Area clearing' if 'mask' in config else 'Calibration')
+        self.mode.setCurrentText(mode)
         for section, values in config.items():
             # Include dataclass defaults for optional fields omitted in JSON.
-            for key, value in {**DEFAULTS[section], **values}.items():
+            merged = {**DEFAULTS[section], **values}
+            if section in ('isolation', 'mask'):
+                for axis in ('power_x', 'power_y', 'feed_x', 'feed_y'):
+                    merged[axis] = values.get(axis) if values.get(axis) is not None else merged[axis.rsplit('_', 1)[0]]
+            for key, value in merged.items():
+                if key == 'interpretation' or (key in ('power', 'feed') and section in ('isolation', 'mask')):
+                    continue
                 field = self.fields[section, key]
-                if isinstance(field, QComboBox):
+                if isinstance(field, QCheckBox):
+                    field.setChecked(value)
+                elif isinstance(field, QComboBox):
                     field.setCurrentText(value)
                 else:
-                    field.setText(', '.join(map(str, value)) if isinstance(value, list) else str(value))
+                    field.setText('' if value is None else ', '.join(map(str, value)) if isinstance(value, list) else str(value))
 
     def open_gerber(self):
-        name, _ = QFileDialog.getOpenFileName(self, 'Open Gerber artwork', '',
+        if self.busy:
+            return
+        names, _ = QFileDialog.getOpenFileNames(self, 'Add Gerber layers', '',
                 'Gerber (*.gbr *.ger *.gerber *.gtl *.gbl *.gts *.gbs *.gto *.gbo *.gtp *.gbp *.gko *.gm* *.g[0-9]*);;All files (*)')
-        if name:
-            self.mode.setCurrentText('Isolation')
-            self.source.setText(name)
-            if not self.busy:
-                self.start_generation('preview')
+        if names:
+            self.submit(lambda: {'imported_sources': [SourceLayer.read(name) for name in names]}, 'Reading Gerber layers…')
 
     def load_settings(self):
         name, _ = QFileDialog.getOpenFileName(self, 'Load settings', '', 'JSON (*.json)')
@@ -1334,16 +1809,25 @@ class MainWindow(QMainWindow):
             source_bytes = (result['project_source'] if result and 'project_source' in result else
                             Path(source_name).read_bytes() if source_name and self.mode.currentText() == 'Isolation'
                             else b'')
+            workspace = None
+            if self.sources:
+                selected = self.selected_sources.get(self.operation(), 0)
+                source_name = self.sources[selected].name
+                source_bytes = self.sources[selected].data
+                workspace = dict(sources=tuple(self.sources), anchor=self.source_anchor, boundary_index=self.boundary_index,
+                                 selected=dict(self.selected_sources),
+                                 settings={op: self.config(op)[op] for op in ('isolation', 'mask', 'calibration')})
             transform = self.view.transform()
             center = self.view.mapToScene(self.view.viewport().rect().center())
             view = dict(transform=[transform.m11(), transform.m12(), transform.m21(), transform.m22(),
                                    transform.dx(), transform.dy()], center=[center.x(), center.y()],
-                        visible={name: check.isChecked() for name, check in self.checks.items()})
+                        visible={name: check.isChecked() for name, check in self.checks.items()},
+                        layer_order=self.layer_stack.order())
             name, _ = QFileDialog.getSaveFileName(self, 'Save Project',
                                                  (Path(source_name).stem or 'project')+'.tracecam',
                                                  'TraceCAM project (*.tracecam)')
             if name:
-                self.submit(lambda: save_project(name, config, source_name, source_bytes, result, view),
+                self.submit(lambda: save_project(name, config, source_name, source_bytes, result, view, workspace),
                             'Saving project…')
         except (ValueError, OSError) as error:
             self.show_error(str(error))
@@ -1357,6 +1841,27 @@ class MainWindow(QMainWindow):
             gpu = self.view.gpu_enabled
             self.submit(lambda: load_project(name, gpu=gpu), 'Opening saved project…')
 
+    def new_workspace(self):
+        if self.busy:
+            return
+        for operation in ('isolation', 'mask', 'calibration'):
+            self.apply_config({'machine': dict(DEFAULTS['machine']), operation: dict(DEFAULTS[operation])})
+        self.selected_sources = dict.fromkeys(('isolation', 'clearing', 'inverted', 'calibration'), 0)
+        self.restore_project(dict(config={'machine': dict(DEFAULTS['machine']), 'isolation': dict(DEFAULTS['isolation'])},
+            source_name='', source_bytes=b'', workspace=None, result=None,
+            view=dict(transform=[1, 0, 0, 1, 0, 0], center=[0, 0],
+                      visible={name: name != 'Travel' for name in COLORS})))
+        self.statusBar().showMessage('New workspace.')
+
+    def restore_last_session(self):
+        if self.session_file is None:
+            return
+        from .session import restore_session
+        try:
+            restore_session(self, self.session_file)
+        except Exception as error:
+            self.statusBar().showMessage(f'Could not restore previous session: {error}')
+
     def restore_project(self, project):
         # All parsing and validation finished successfully before changing the UI.
         directory = tempfile.TemporaryDirectory(prefix='tracecam-project-')
@@ -1366,6 +1871,25 @@ class MainWindow(QMainWindow):
         except Exception:
             directory.cleanup()
             raise
+        workspace = project.get('workspace')
+        if workspace:
+            for operation, values in workspace['settings'].items():
+                self.apply_config({'machine': project['config']['machine'], operation: values})
+            self.selected_sources = dict(workspace['selected'])
+            if 'mask' in self.selected_sources:
+                legacy = self.selected_sources.pop('mask')
+                self.selected_sources.setdefault('clearing', legacy)
+                self.selected_sources.setdefault('inverted', legacy)
+            config = project['config']
+            active = ('isolation' if 'isolation' in config else 'calibration' if 'calibration' in config else
+                      'inverted' if config['mask'].get('interpretation') == 'Mask material' else 'clearing')
+            selected = self.selected_sources.get(active, self.selected_sources.get('isolation', 0))
+            self.selected_sources = dict.fromkeys(('isolation', 'clearing', 'inverted', 'calibration'), selected)
+            self.boundary_index = workspace.get('boundary_index', -1)
+            self.install_sources(workspace['sources'], workspace['anchor'])
+        else:
+            self.boundary_index = -1
+            self.install_sources([])
         self.apply_config(project['config'])
         self.source.setText(str(source) if project['source_bytes'] else '')
         previous_directory = self.project_directory
@@ -1378,12 +1902,14 @@ class MainWindow(QMainWindow):
             settings = snapshot.settings
             self.isolation_cache.key = (sha256(project['source_bytes']).digest(),
                 asdict(snapshot.plan.job.machine),
-                {k: v for k, v in asdict(settings).items() if k not in ('feed', 'power', 'passes')})
+                {k: v for k, v in asdict(settings).items() if k not in ('feed', 'power', 'passes', 'power_x', 'power_y', 'feed_x', 'feed_y')})
             self.isolation_cache.value = snapshot.copper, snapshot.plan
             snapshot.cache = self.isolation_cache
         for name, visible in project['view']['visible'].items():
             if name in self.checks:
                 self.checks[name].setChecked(visible)
+        self.layer_stack.set_order(project['view'].get('layer_order',
+            list(reversed(COLORS)) + list(reversed(self.source_checks))))
         self.paths_revision = None
         empty = dict(layers={}, artifacts={}, issues=[], regions=[], ready=False,
                      summary='Project settings restored. Generate a job to calculate paths.')
@@ -1402,13 +1928,24 @@ class MainWindow(QMainWindow):
         try:
             config = self.config()
             source = self.source.text().strip()
-            if operation != 'calibration' and not Path(source).is_file():
+            if operation != 'calibration' and not self.sources and not Path(source).is_file():
                 raise ValueError('Select an existing Gerber file first.')
+            if operation in ('clearing', 'inverted') and not self.sources:
+                raise ValueError('Add a Gerber artwork layer first.')
         except ValueError as error:
             self.show_error(str(error))
             return
         use_gpu = self.view.gpu_enabled
         self.paths_revision = None
+        if self.sources and operation != 'calibration':
+            sources, anchor = tuple(self.sources), self.source_anchor
+            selected = self.selected_sources.get(self.operation(), 0)
+            boundary_index = self.boundary_index
+            self.submit(lambda on_paths, on_progress: prepare_workspace(
+                sources, anchor, selected, config, operation, gpu=use_gpu, on_progress=on_progress,
+                boundary_index=boundary_index),
+                'Generating…', progressive=True, determinate=operation in ('isolation', 'clearing', 'inverted'))
+            return
         self.submit(lambda on_paths, on_progress: prepare(source, config, operation, gpu=use_gpu, on_paths=on_paths,
                                             cache=self.isolation_cache, defer_exports=True, on_progress=on_progress,
                                             defer_footprint=True),
@@ -1483,10 +2020,10 @@ class MainWindow(QMainWindow):
         self.progress_timer.stop()
         self.progress.hide()
         self.generate_button.setEnabled(True)
-        self.preview_button.setEnabled(self.mode.currentText() == 'Isolation')
+        self.preview_button.setEnabled(self.operation() != 'calibration')
         if self.closing:
-            self.close()
-            return
+            self.closing = False
+            QTimer.singleShot(0, self.close)
         if revision != self.revision:
             self.statusBar().showMessage('Settings changed during processing. Generate again to use the new settings.')
             return
@@ -1503,6 +2040,16 @@ class MainWindow(QMainWindow):
             except (ValueError, OSError) as load_error:
                 self.show_error(str(load_error))
             return
+        if isinstance(result, dict) and 'imported_sources' in result:
+            sources = list(self.sources)
+            for source in result['imported_sources']:
+                if not any(s.data == source.data and s.name == source.name for s in sources):
+                    sources.append(source)
+            self.install_sources(sources, self.source_anchor)
+            if self.operation() == 'calibration':
+                self.mode.setCurrentText('Isolation')
+            self.start_generation('preview')
+            return
         if isinstance(result, dict) and 'project_saved' in result:
             self.statusBar().showMessage(f"Project saved to {result['project_saved']}")
         elif isinstance(result, str):
@@ -1513,7 +2060,7 @@ class MainWindow(QMainWindow):
                               fit=not result.get('preserve_view', False) and self.paths_revision != revision)
             blocked = bool(result.get('blocking_issues', result['issues']))
             self.summary.setText(self.result_summary(result) + (' • G-code blocked' if blocked else
-                                 ' • Review isolation warnings' if result.get('warnings') else ''))
+                                 ' • Review generation warnings' if result.get('warnings') else ''))
             self.issues.clear()
             for message in result.get('import_warnings', []):
                 self.issues.addItem(f'Import note: {message}')
@@ -1525,7 +2072,7 @@ class MainWindow(QMainWindow):
                 item.setData(Qt.ItemDataRole.UserRole, bounds)
                 self.issues.addItem(item)
             if not result['issues']:
-                self.issues.addItem('Geometry checks passed. Use calibrated process settings.' if result['ready'] else 'Generate isolation to check paths and accessibility.')
+                self.issues.addItem('Geometry checks passed. Use calibrated process settings.' if result['ready'] else 'Generate the selected operation to check paths and accessibility.')
             elif not result['regions']:
                 self.issues.addItem('No localized boundary available for this diagnostic; inspect the full board.')
             self.statusBar().showMessage('G-code blocked; diagnostic preview can be saved.' if blocked else
@@ -1571,6 +2118,9 @@ class MainWindow(QMainWindow):
     def toggle_layer(self, name, visible):
         if name in self.view.layers:
             self.view.layers[name].setVisible(visible)
+
+    def sync_layer_order(self):
+        self.view.set_layer_order(self.layer_stack.order())
 
     def focus_issue(self, item, previous=None):
         if item and (bounds := item.data(Qt.ItemDataRole.UserRole)):
@@ -1642,6 +2192,14 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage('Finishing current operation before closing…')
             event.ignore()
         else:
+            if self.session_file is not None:
+                from .session import save_session
+                try:
+                    save_session(self, self.session_file)
+                except Exception as error:
+                    self.show_error(f'Could not save the last session: {error}')
+                    event.ignore()
+                    return
             if self.project_directory is not None:
                 self.project_directory.cleanup()
                 self.project_directory = None
@@ -1652,7 +2210,10 @@ def main():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setStyle('Fusion')
     window = MainWindow()
-    window.show()
+    from .session import session_path
+    window.session_file = session_path()
+    window.showMaximized()
+    QTimer.singleShot(0, window.restore_last_session)
     return app.exec()
 
 

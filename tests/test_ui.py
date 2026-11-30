@@ -136,7 +136,7 @@ class DesktopTests(unittest.TestCase):
             artifacts.assert_not_called()
             self.assertTrue(self.window.diagnostics_button.isEnabled())
             snapshot = self.window.result
-            self.window.fields['isolation', 'feed'].setText('800')
+            self.window.fields['isolation', 'feed_y'].setText('800')
             exported = snapshot['artifact_factory']()
             self.assertEqual(json.loads(exported['settings.json'])['isolation']['feed'], 600)
 
@@ -149,7 +149,7 @@ class DesktopTests(unittest.TestCase):
         self.assertIn('Copper', self.window.view.layers)
         self.window.checks['Copper'].setChecked(False)
         self.assertFalse(self.window.view.layers['Copper'].isVisible())
-        self.window.fields['isolation', 'feed'].setText('700')
+        self.window.fields['isolation', 'feed_y'].setText('700')
         self.assertIsNone(self.window.result)
         self.assertFalse(self.window.export_button.isEnabled())
 
@@ -237,7 +237,7 @@ class DesktopTests(unittest.TestCase):
             self.assertIn('Burn footprint', self.window.view.layers)
             self.assertTrue(self.window.result['footprint_ready'])
             self.assertFalse(self.window.footprint_button.isEnabled())
-            self.window.fields['isolation', 'feed'].setText('700')
+            self.window.fields['isolation', 'feed_y'].setText('700')
             self.assertFalse(self.window.footprint_button.isEnabled())
             self.window.start_generation('isolation')
             self.wait()
@@ -456,7 +456,7 @@ class DesktopTests(unittest.TestCase):
 
     def test_tiled_layer_visibility_and_noninteractive_scene(self):
         from tracecam.ui import FootprintLayer
-        result = prepare(ROOT / 'examples/gerber/PCB_Project-Top Layer.gbr', self.config, 'isolation')
+        result = prepare(ROOT / 'tests/fixtures/copper-reference.gbr', self.config, 'isolation')
         self.window.completed(self.window.revision, result, '')
         self.assertFalse(self.window.view.isInteractive())
         layer = self.window.view.layers['Burn footprint']
@@ -542,7 +542,7 @@ class DesktopTests(unittest.TestCase):
         config = self.config
         config['machine']['laser_spot_x'] = .2
         config['machine']['laser_spot_y'] = .1
-        result = prepare(ROOT / 'examples/gerber/PCB_Project-Top Layer.gbr', config, 'isolation')
+        result = prepare(ROOT / 'tests/fixtures/copper-reference.gbr', config, 'isolation')
         self.window.completed(self.window.revision, result, '')
         self.assertTrue(self.window.export_button.isEnabled())
         self.assertTrue(self.window.diagnostics_button.isEnabled())
@@ -559,7 +559,8 @@ class DesktopTests(unittest.TestCase):
         config['machine']['laser_spot_x'] = .2
         config['machine']['laser_spot_y'] = .1
         config['isolation']['feed'] = .00001
-        result = prepare(ROOT / 'examples/gerber/PCB_Project-Top Layer.gbr', config, 'isolation',
+        config['isolation'].update(feed_x=None, feed_y=None)
+        result = prepare(ROOT / 'tests/fixtures/copper-reference.gbr', config, 'isolation',
                          defer_exports=True, defer_footprint=True)
         self.window.completed(self.window.revision, result, '')
         self.assertFalse(self.window.export_button.isEnabled())
@@ -613,7 +614,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual((output / 'isolation.gcode').read_text(), expected)
             self.assertFalse(snapshot['footprint_ready'])
             self.assertTrue(self.window.footprint_button.isEnabled())
-            self.window.fields['isolation', 'feed'].setText('800')
+            self.window.fields['isolation', 'feed_y'].setText('800')
             self.assertEqual(snapshot['gcode_factory'](), {'isolation.gcode': expected})
 
     def test_calibration_export_writes_only_gcode(self):

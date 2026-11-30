@@ -11,7 +11,7 @@ from tracecam.gerber import _compose_shapes, load_copper, preview_svg
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests' / 'fixtures'
-REFERENCE = ROOT / 'examples' / 'gerber' / 'PCB_Project-Top Layer.gbr'
+REFERENCE = FIXTURES / 'copper-reference.gbr'
 
 
 class GerberTests(unittest.TestCase):
