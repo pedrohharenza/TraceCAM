@@ -49,6 +49,23 @@ class DesktopTests(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(self.window.busy, 'background operation timed out')
 
+    def test_etching_compensation_updates_cached_paths_and_saved_settings(self):
+        from tracecam.ui import IsolationCache
+        cache = IsolationCache()
+        _, baseline, _ = cache.build(self.source, self.config)
+        self.config['isolation']['etching_compensation'] = .02
+        self.window.apply_config(self.config)
+        self.assertEqual(self.window.config()['isolation']['etching_compensation'], .02)
+        _, compensated, _ = cache.build(self.source, self.config)
+        self.assertIsNot(baseline.paths, compensated.paths)
+        self.assertGreater(compensated.copper.area, baseline.copper.area)
+        result = prepare(self.source, self.config, 'isolation', cache=cache)
+        saved = json.loads(result['artifacts']['settings.json'])
+        self.assertEqual(saved['isolation']['etching_compensation'], .02)
+        self.assertEqual(json.loads(result['artifacts']['report.json'])['etching_compensation_mm'], .02)
+        self.assertEqual(result['artifacts']['isolation.gcode'],
+                         prepare(self.source, saved, 'isolation')['artifacts']['isolation.gcode'])
+
     def test_ui_cli_exports_match(self):
         result = prepare(self.source, self.config, 'isolation')
         self.assertTrue(result['ready'])

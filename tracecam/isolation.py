@@ -83,12 +83,14 @@ class Isolation:
     feed_x: float | None = None
     feed_y: float | None = None
     overlap_percent: float | None = None
+    etching_compensation: float = 0
 
     def __post_init__(self):
         validate_overlap(self.overlap_percent)
         validate_directional_power(self.power_x, self.power_y)
         validate_directional_feed(self.feed_x, self.feed_y)
         number('path_tolerance', self.path_tolerance)
+        number('etching_compensation', self.etching_compensation)
         for field in ('board_x', 'board_y', 'origin_x', 'origin_y'):
             number(field, getattr(self, field))
         for field in ('board_width', 'board_height', 'feed', 'power'):
@@ -308,9 +310,21 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
         raise ValueError('board exceeds machine work area')
     if not board.covers(copper.geometry):
         raise ValueError('copper exceeds explicit board bounds')
+    protected = copper.geometry
+    compensation_changed_topology = False
+    if s.etching_compensation:
+        # Apply physical millimeters before spot normalization: compensation
+        # is isotropic even when the laser spot is elliptical.
+        protected = protected.buffer(s.etching_compensation, quad_segs=RESOLUTION)
+        if not board.covers(protected):
+            raise ValueError('Etching compensation extends protected copper beyond the board; reduce compensation or increase the board margin.')
+        original_parts, protected_parts = list(polygons(copper.geometry)), list(polygons(protected))
+        compensation_changed_topology = (
+            len(protected_parts) < len(original_parts) or
+            sum(len(p.interiors) for p in protected_parts) < sum(len(p.interiors) for p in original_parts))
     rx, ry = machine.laser_spot_x / 2, machine.laser_spot_y / 2
     # In normalized coordinates the elliptical spot becomes a unit circle.
-    normalized = scale(copper.geometry, xfact=1/rx, yfact=1/ry, origin=(0, 0))
+    normalized = scale(protected, xfact=1/rx, yfact=1/ry, origin=(0, 0))
     copper_index = STRtree(list(polygons(normalized)))
     clearance = 1 + TOLERANCE / min(rx, ry)
     # Account for imported curve error, offset polygon chords and 4-decimal
@@ -381,6 +395,9 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
     warnings = ()
     if not inaccessible.is_empty or topology_changed:
         warnings = ('Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.',)
+    if compensation_changed_topology:
+        warnings += ('Etching compensation joined separate copper areas or closed internal cutouts. '
+                     'Reduce compensation if these gaps must remain open.',)
     if collapsed_rings:
         warnings += (f'{len(collapsed_rings)} isolation contour(s) collapsed at export precision '
                      '(0.0001 mm) and were skipped. Review the marked locations.',)
@@ -395,7 +412,7 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
             _validate_generated_paths(job, paths, s.feed, s.power)
     except ValueError as error:
         issues.append(str(error))
-    return Plan(job, copper.geometry, board, tuple(paths), footprint,
+    return Plan(job, protected, board, tuple(paths), footprint,
                 inaccessible, tuple(dict.fromkeys(issues)), lanes, geometry_issues, warnings)
 
 

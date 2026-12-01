@@ -169,6 +169,7 @@ def isolation_artifacts(source, copper, plan, settings):
               'issues': plan.issues, 'warnings': plan.warnings, 'contours': plan.contour_count,
               'contour_offset_mm': settings.contour_offset, 'passes': settings.passes, 'loops': len(plan.paths),
               'overlap_percent': settings.overlap_percent,
+              'etching_compensation_mm': settings.etching_compensation,
               'movements': len(plan.job.moves), 'inaccessible_boundary_mm': plan.inaccessible.length,
               'note': ('Unused copper remains. Contour spacing follows the elliptical spot and overlap percentage; '
                        'if overlap is null, the legacy physical-mm contour offset applies. '
