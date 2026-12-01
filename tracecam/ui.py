@@ -43,7 +43,8 @@ DEFAULTS = {
                     laser_spot_x=0.02, laser_spot_y=0.01),
     'isolation': dict(board_x=4, board_y=4, board_width=26, board_height=36,
                       origin_x=5, origin_y=5, feed=600, feed_x=600, feed_y=600, power=200, power_x=200, power_y=200,
-                      contour_count=2, contour_offset=0.005, overlap_percent=None, passes=1, path_tolerance=0.0005),
+                      contour_count=2, contour_offset=0.005, overlap_percent=None, passes=1,
+                      path_tolerance=0.0005, etching_compensation=0),
     'calibration': dict(speeds=[300, 600, 900], powers=[100, 200, 300], origin_x=10,
                         speeds_x=[300, 600, 900], speeds_y=[300, 600, 900],
                         powers_x=[100, 200, 300], powers_y=[100, 200, 300],
@@ -62,6 +63,7 @@ LABELS = {
     'contour_count': 'Contour count', 'contour_offset': 'Contour offset (mm)',
     'overlap_percent': 'Line overlap (%)',
     'path_tolerance': 'Path tolerance (mm; 0 disables)',
+    'etching_compensation': 'Etching compensation (mm per side)',
     'passes': 'Burn repetitions', 'speeds': 'Feeds (mm/min, comma separated)',
     'power_x': 'Horizontal power (S)', 'power_y': 'Vertical power (S)',
     'feed_x': 'Horizontal feed (mm/min)', 'feed_y': 'Vertical feed (mm/min)',
@@ -86,6 +88,13 @@ LABELS = {
     'heat_min_travel_feed': 'Minimum cooling travel speed (mm/min)',
 }
 SETTING_DESCRIPTIONS = {
+    'etching_compensation': 'Keeps extra copper around the artwork to allow for copper lost sideways during etching. '
+                            'TraceCAM enlarges the protected copper area, then places the isolation paths around it.\n\n'
+                            'The value is added on each side. For example, 0.02 mm makes a straight 0.30 mm track about 0.34 mm wide before etching. '
+                            'Set 0 to keep the original size. Use test etches to choose a value.\n\n'
+                            'The same distance is used in every direction, in addition to laser spot clearance. Gaps and holes become smaller, '
+                            'and large values can join nearby pads. The generated Copper preview shows the enlarged area. '
+                            'Contour spacing and burn repetitions stay unchanged.',
     'speeds_x': 'Lists the speeds for horizontal burns in each calibration row, in millimeters per minute. '
                 'Separate values with commas, for example: 300, 600, 900.\n\n'
                 'The first horizontal speed pairs with the first vertical speed, the second with the second, and so on. '

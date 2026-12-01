@@ -146,6 +146,8 @@ Contours that collapse when rounded to G-code precision (0.0001 mm) are skipped 
 
 Isolation movement simplification uses `path_tolerance` (default **0.0005 mm**, also available in the UI). It removes unnecessary points before creating movements. The tolerance bounds the change from the previous rounded contour, not the accuracy of the imported artwork or the physical laser. Endpoint rounding is included in the error budget. Each simplified loop must remain closed and simple and pass copper-clearance, board-bounds, and deviation checks; failed attempts retry at smaller tolerances, then retain the original loop. All outputs, including the burn footprint, use the accepted paths. Set `path_tolerance` to **0** to reproduce the previous paths. Existing settings files that omit the field use the new default; saved settings record it explicitly.
 
+**Etching compensation (mm per side)** (`etching_compensation`, default **0**) expands protected copper before calculating isolation paths and laser-spot clearance. For example, 0.02 mm makes a straight 0.30 mm track approximately 0.34 mm wide before etching to allow for lateral copper loss. The offset is equal in all directions even with an elliptical laser spot; contour spacing and repetitions stay unchanged. Holes and gaps shrink, and TraceCAM warns if compensation joins separate copper areas or closes cutouts. Board and burn-footprint limits still apply. The generated Copper preview shows the compensated area; imported artwork stays unchanged. Use test etches to choose the amount. Older settings keep zero compensation, and saved settings/reports include the value.
+
 ## Preview a Gerber artwork file
 
 Install the optional import dependencies into a virtual environment (Python 3.10+):

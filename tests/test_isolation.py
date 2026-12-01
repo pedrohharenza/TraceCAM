@@ -294,6 +294,40 @@ class IsolationTests(unittest.TestCase):
         self.assertEqual(plan.footprint.intersection(plan.copper).area, 0)
         self.assertTrue(plan.board.covers(plan.footprint))
 
+    def test_etching_compensation_expands_copper_in_physical_mm(self):
+        original = self.plan(contour_count=2)
+        zero = self.plan(contour_count=2, etching_compensation=0)
+        self.assertEqual(original.job.moves, zero.job.moves)
+        compensated = self.plan(contour_count=2, etching_compensation=.02)
+        self.assertFalse(compensated.issues)
+        self.assertFalse(compensated.warnings)
+        self.assertEqual(compensated.copper.bounds, (4.98, 4.98, 10.02, 10.02))
+        self.assertEqual(compensated.footprint.intersection(compensated.copper).area, 0)
+        for old, new in zip(original.paths, compensated.paths):
+            for index, sign in enumerate((-1, -1, 1, 1)):
+                self.assertAlmostEqual(new.bounds[index]-old.bounds[index], sign*.02, delta=.0002)
+        overlapped = self.plan(contour_count=2, etching_compensation=.02, overlap_percent=50)
+        self.assertFalse(overlapped.issues)
+        self.assertTrue(overlapped.copper.equals(compensated.copper))
+
+    def test_etching_compensation_shrinks_holes_and_warns_on_merges(self):
+        shape = box(5, 5, 15, 15).difference(box(8, 8, 12, 12))
+        compensated = self.plan(shape, etching_compensation=.02)
+        self.assertEqual(compensated.copper.interiors[0].bounds, (8.02, 8.02, 11.98, 11.98))
+        self.assertEqual(len(compensated.paths), 2)
+        for shape in (unary_union([box(5, 5, 6, 8), box(6.03, 5, 7, 8)]),
+                      box(5, 5, 10, 10).difference(box(7, 7, 7.03, 7.03))):
+            with self.subTest(shape=shape):
+                plan = self.plan(shape, etching_compensation=.02)
+                self.assertTrue(any('Etching compensation joined' in w for w in plan.warnings))
+
+    def test_etching_compensation_validation_and_board_limit(self):
+        for value in (-.01, True, math.nan, math.inf):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.plan(etching_compensation=value)
+        with self.assertRaisesRegex(ValueError, 'Etching compensation.*beyond the board'):
+            self.plan(board_x=5, board_y=5, board_width=5, board_height=5, etching_compensation=.02)
+
     def test_holes_and_connected_shapes(self):
         geometry = box(5, 5, 15, 15).difference(box(8, 8, 12, 12))
         plan = self.plan(geometry)
