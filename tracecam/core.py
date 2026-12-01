@@ -2,6 +2,7 @@
 
 from .cancellation import checkpoint
 from .spacing import validate_overlap, spot_spacing
+from .lettering import HEIGHT as LABEL_HEIGHT, LINE_PITCH, label_text, text_width, strokes
 
 from dataclasses import dataclass
 import math
@@ -50,15 +51,36 @@ class Calibration:
     hatch_spacing: float = .1
     passes: int = 1
     overlap_percent: float | None = None
+    hatch_angle: float = 0
+    alternate_hatch: bool = True
+    horizontal_test_lines: bool = True
+    vertical_test_lines: bool = True
+    burn_labels: bool = False
+    speeds_x: list[float] | None = None
+    speeds_y: list[float] | None = None
+    powers_x: list[float] | None = None
+    powers_y: list[float] | None = None
 
     def __post_init__(self):
         validate_overlap(self.overlap_percent)
-        for name in ("speeds", "powers"):
+        if type(self.hatch_angle) not in (int, float) or not math.isfinite(self.hatch_angle):
+            raise ValueError('hatch_angle must be a finite number')
+        for name in ('alternate_hatch', 'horizontal_test_lines', 'vertical_test_lines', 'burn_labels'):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f'{name} must be a boolean')
+        for name in ('speeds', 'powers', 'speeds_x', 'speeds_y', 'powers_x', 'powers_y'):
             values = getattr(self, name)
+            if values is None and name.endswith(('_x', '_y')):
+                continue
             if not isinstance(values, list) or not values:
                 raise ValueError(f"{name} must be a nonempty list")
             for value in values:
                 number(name, value, positive=True)
+                if round(value, 4) <= 0:
+                    raise ValueError(f'{name} is too small for export precision')
+        for name in ('speeds', 'powers'):
+            if len(self.axis_values(name, 'x')) != len(self.axis_values(name, 'y')):
+                raise ValueError(f'Horizontal and vertical {name} must have the same number of entries')
         for name in ("origin_x", "origin_y"):
             number(name, getattr(self, name))
         for name in ("square_size", "gap"):
@@ -71,6 +93,10 @@ class Calibration:
             raise ValueError("gap and square_size must be at least 0.001 mm")
         if type(self.passes) is not int or self.passes < 1:
             raise ValueError("passes must be a positive integer")
+
+    def axis_values(self, name, axis):
+        values = getattr(self, f'{name}_{axis}')
+        return getattr(self, name) if values is None else values
 
 
 @dataclass(frozen=True)
@@ -95,6 +121,10 @@ class Sample:
     y: float
     feed: float
     power: float
+    feed_x: float | None = None
+    feed_y: float | None = None
+    power_x: float | None = None
+    power_y: float | None = None
 
 
 def validate_directional_power(power_x, power_y, maximum=None):
@@ -162,37 +192,95 @@ class MotionJob:
     travel_report: object | None = None
 
 
+def _calibration_hatch(size, spacing, angle, alternating):
+    """Clip parallel lines to a square, without requiring optional geometry packages."""
+    radians = math.radians(angle % 360)
+    ux, uy = math.cos(radians), math.sin(radians)
+    ux = 0.0 if abs(ux) < 1e-12 else ux
+    uy = 0.0 if abs(uy) < 1e-12 else uy
+    nx, ny = -uy, ux
+    projections = [nx*x + ny*y for x, y in ((0, 0), (size, 0), (0, size), (size, size))]
+    low, high = min(projections), max(projections)
+    ratio = (high-low) / spacing
+    if not math.isfinite(ratio):
+        raise ValueError('square_size / hatch_spacing must be finite')
+    intervals = max(1, math.ceil(ratio))
+    # Axis-aligned fills retain the original edge rows. For angled fills,
+    # center rows in equal-width strips to avoid zero-length corner strokes.
+    cardinal = ux == 0 or uy == 0
+    for index in range(intervals + 1 if cardinal else intervals):
+        if index % 512 == 0:
+            checkpoint()
+        offset = low + (high-low) * (index if cardinal else index+.5) / intervals
+        px, py = nx*offset, ny*offset
+        start, end = -math.inf, math.inf
+        for position, direction in ((px, ux), (py, uy)):
+            if direction:
+                a, b = -position/direction, (size-position)/direction
+                start, end = max(start, min(a, b)), min(end, max(a, b))
+        points = [(min(size, max(0.0, px+t*ux)), min(size, max(0.0, py+t*uy)))
+                  for t in (start, end)]
+        if alternating and index % 2:
+            points.reverse()
+        yield points
+
+
 def generate(machine: Machine, settings: Calibration) -> Job:
-    if max(settings.powers) > machine.max_power:
+    feeds = list(zip(settings.axis_values('speeds', 'x'), settings.axis_values('speeds', 'y')))
+    powers = list(zip(settings.axis_values('powers', 'x'), settings.axis_values('powers', 'y')))
+    if max(value for pair in powers for value in pair) > machine.max_power:
         raise ValueError("sample power exceeds machine max_power")
     size, gap = settings.square_size, settings.gap
-    right = settings.origin_x + len(settings.powers) * (size + 2 * gap) - gap
-    top = settings.origin_y + len(settings.speeds) * (size + 2 * gap) - gap
+    pitch_x = pitch_y = size + 2 * gap
+    extent_x = size + (gap if settings.vertical_test_lines else 0)
+    extent_y = size + (gap if settings.horizontal_test_lines else 0)
+    if settings.burn_labels:
+        labels = [label_text(px, fx, py, fy) for px, py in powers for fx, fy in feeds]
+        label_width = max(text_width(text) for lines in labels for text in lines)
+        label_lines = max(map(len, labels))
+        label_bottom = extent_y + max(gap, machine.laser_spot_y + .25)
+        extent_x = max(extent_x, label_width)
+        extent_y = label_bottom + (label_lines-1)*LINE_PITCH + LABEL_HEIGHT
+        pitch_x = max(pitch_x, extent_x + max(gap, machine.laser_spot_x + .25))
+        pitch_y = max(pitch_y, extent_y + max(gap, machine.laser_spot_y + .25))
+    right = settings.origin_x + (len(powers)-1)*pitch_x + extent_x
+    top = settings.origin_y + (len(feeds)-1)*pitch_y + extent_y
     if right > machine.width or top > machine.height:
         raise ValueError(f"pattern exceeds work area: requires X={right:g}, Y={top:g} mm")
     spacing = (settings.hatch_spacing if settings.overlap_percent is None else
-               spot_spacing(machine.laser_spot_x, machine.laser_spot_y, 0, settings.overlap_percent))
-    ratio = size / spacing
-    if not math.isfinite(ratio):
-        raise ValueError("square_size / hatch_spacing must be finite")
-    intervals = math.ceil(ratio)
+               spot_spacing(machine.laser_spot_x, machine.laser_spot_y, settings.hatch_angle, settings.overlap_percent))
     moves, samples = [], []
-    for row, feed in enumerate(settings.speeds):
-        for column, power in enumerate(settings.powers):
-            x = settings.origin_x + column * (size + 2 * gap)
-            y = settings.origin_y + row * (size + 2 * gap)
-            samples.append(Sample(len(samples) + 1, x, y, feed, power))
+    for row, (fx, fy) in enumerate(feeds):
+        for column, (px, py) in enumerate(powers):
+            x = settings.origin_x + column * pitch_x
+            y = settings.origin_y + row * pitch_y
+            feed, power = fy, py
+            samples.append(Sample(len(samples) + 1, x, y, feed, power, fx, fy, px, py))
+
+            def burn(start, end):
+                # Use the same angle blending as isolation and clearing. When
+                # axes differ, blend against the coordinates sent to the machine.
+                points = [start, end]
+                if fx != fy or px != py:
+                    points = [(round(a, 4), round(b, 4)) for a, b in points]
+                moves.append(Travel(*points[0]))
+                moves.extend(path_exposures(points, feed, power, px, py, fx, fy))
             for _ in range(settings.passes):
                 checkpoint()
-                # Distribute lines evenly, including both edges, without exceeding requested spacing.
-                for line in range(intervals + 1):
-                    if line % 512 == 0:
-                        checkpoint()
-                    yy = y + size * line / intervals
-                    start, end = (x, x + size) if line % 2 == 0 else (x + size, x)
-                    moves.extend((Travel(start, yy), Expose(end, yy, feed, power)))
-                moves.extend((Travel(x, y + size + gap), Expose(x + size, y + size + gap, feed, power)))
-                moves.extend((Travel(x + size + gap, y), Expose(x + size + gap, y + size, feed, power)))
+                for (x0, y0), (x1, y1) in _calibration_hatch(
+                        size, spacing, settings.hatch_angle, settings.alternate_hatch):
+                    burn((x+x0, y+y0), (x+x1, y+y1))
+                if settings.horizontal_test_lines:
+                    burn((x, y + size + gap), (x + size, y + size + gap))
+                if settings.vertical_test_lines:
+                    burn((x + size + gap, y), (x + size + gap, y + size))
+            if settings.burn_labels:
+                # Label once after all sample repetitions, with its own laser-off
+                # move before each stroke, using the sample's axis settings.
+                texts = label_text(px, fx, py, fy)
+                for line, text in enumerate(texts):
+                    for start, end in strokes(text, x, y + label_bottom + (len(texts)-1-line)*LINE_PITCH):
+                        burn(start, end)
     job = Job(machine, settings, tuple(moves), tuple(samples))
     validate_moves(job)
     return job

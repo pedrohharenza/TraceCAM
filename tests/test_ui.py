@@ -653,6 +653,41 @@ class DesktopTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Isolation is blocked'):
             result['gcode_factory']()
 
+    def test_calibration_hatch_settings_round_trip(self):
+        config = {'machine': DEFAULTS['machine'],
+                  'calibration': dict(DEFAULTS['calibration'], hatch_angle=45, alternate_hatch=False,
+                                      speeds_x=[300, 600, 900], speeds_y=[400, 700, 1000],
+                                      powers_x=[100, 200, 300], powers_y=[150, 250, 350],
+                                      horizontal_test_lines=False, vertical_test_lines=True, burn_labels=True)}
+        self.window.apply_config(config)
+        self.assertEqual(self.window.config()['calibration']['hatch_angle'], 45)
+        self.assertFalse(self.window.fields['calibration', 'alternate_hatch'].isChecked())
+        self.assertFalse(self.window.config()['calibration']['alternate_hatch'])
+        result = prepare('', self.window.config(), 'calibration')
+        saved = json.loads(result['artifacts']['settings.json'])
+        self.assertEqual(saved['calibration']['hatch_angle'], 45)
+        self.assertFalse(saved['calibration']['alternate_hatch'])
+        self.assertFalse(saved['calibration']['horizontal_test_lines'])
+        self.assertTrue(saved['calibration']['vertical_test_lines'])
+        self.assertTrue(saved['calibration']['burn_labels'])
+        self.assertEqual(saved['calibration']['speeds_y'], [400, 700, 1000])
+        self.assertEqual(saved['calibration']['powers_x'], [100, 200, 300])
+        self.assertTrue(self.window.fields['calibration', 'burn_labels'].isChecked())
+        self.assertFalse(self.window.fields['calibration', 'horizontal_test_lines'].isChecked())
+        self.assertTrue(self.window.fields['calibration', 'vertical_test_lines'].isChecked())
+        self.assertEqual(result['artifacts']['calibration.gcode'],
+                         prepare('', saved, 'calibration')['artifacts']['calibration.gcode'])
+
+    def test_legacy_calibration_populates_both_axis_lists(self):
+        values = {k: v for k, v in DEFAULTS['calibration'].items()
+                  if k not in ('speeds_x', 'speeds_y', 'powers_x', 'powers_y')}
+        values.update(speeds=[350, 750], powers=[120, 240])
+        self.window.apply_config({'machine': DEFAULTS['machine'], 'calibration': values})
+        saved = self.window.config()['calibration']
+        for axis in ('x', 'y'):
+            self.assertEqual(saved[f'speeds_{axis}'], [350, 750])
+            self.assertEqual(saved[f'powers_{axis}'], [120, 240])
+
     def test_calibration_and_preview_modes(self):
         result = prepare(self.source, self.config, 'preview')
         self.assertFalse(result['ready'])

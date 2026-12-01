@@ -1,4 +1,5 @@
 import json
+import math
 from dataclasses import replace
 from pathlib import Path
 import tempfile
@@ -33,6 +34,133 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual([(m.x, m.y) for m in job.moves[10:12]], [(18, 10), (18, 15)])
         self.assertAlmostEqual(job.moves[6].y, 15)
         self.assertEqual(job, self.job())
+
+    def test_independent_test_line_switches_and_passes(self):
+        baseline = self.job()
+        for horizontal in (False, True):
+            for vertical in (False, True):
+                with self.subTest(horizontal=horizontal, vertical=vertical):
+                    settings = Calibration(**(self.settings | dict(
+                        horizontal_test_lines=horizontal, vertical_test_lines=vertical)))
+                    job = generate(self.machine, settings)
+                    expected = []
+                    for offset in range(0, len(baseline.moves), 12):
+                        expected.extend(baseline.moves[offset:offset+8])
+                        if horizontal:
+                            expected.extend(baseline.moves[offset+8:offset+10])
+                        if vertical:
+                            expected.extend(baseline.moves[offset+10:offset+12])
+                    self.assertEqual(job.moves, tuple(expected))
+                    self.assertEqual(job.samples, baseline.samples)
+
+    def test_disabled_test_lines_do_not_require_extra_board_space(self):
+        settings = Calibration(**(self.settings | dict(
+            speeds=[300], powers=[100], horizontal_test_lines=False, vertical_test_lines=False)))
+        machine = replace(self.machine, width=15.2, height=15.2)
+        generate(machine, settings)
+        for field in ('horizontal_test_lines', 'vertical_test_lines'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                generate(machine, replace(settings, **{field: True}))
+
+    def test_burned_labels_are_real_strokes_with_sample_settings(self):
+        from tracecam.core import Travel
+        from tracecam.lettering import label_text, strokes, LINE_PITCH
+        settings = Calibration(**(self.settings | dict(burn_labels=True)))
+        job = generate(self.machine, settings)
+        # Each sample has 24 original moves (two passes), then a label once.
+        offset = 0
+        for sample in job.samples:
+            expected = []
+            for line, text in enumerate(label_text(sample.power, sample.feed)):
+                for start, end in strokes(text, sample.x, sample.y+11+(1-line)*LINE_PITCH):
+                    expected.extend((Travel(*start), Expose(*end, sample.feed, sample.power)))
+            self.assertEqual(job.moves[offset+24:offset+24+len(expected)], tuple(expected))
+            offset += 24 + len(expected)
+        self.assertEqual(offset, len(job.moves))
+        self.assertGreater(job.samples[2].y, self.job().samples[2].y)
+        text = gcode(job)
+        self.assertEqual(sum(line.startswith(('G0 ', 'G1 ')) for line in text.splitlines()), len(job.moves))
+        self.assertEqual(len(ET.fromstring(svg(job)).findall('.//{http://www.w3.org/2000/svg}line')), len(job.moves)-1)
+
+    def test_label_decimal_values_and_bounds(self):
+        from tracecam.lettering import label_text
+        self.assertEqual(label_text(123.45, 678.9), ('S123.45', 'F678.9'))
+        settings = Calibration(**(self.settings | dict(
+            speeds=[678.9], powers=[123.45], passes=1,
+            horizontal_test_lines=False, vertical_test_lines=False)))
+        machine = replace(self.machine, width=18, height=18)
+        generate(machine, settings)
+        with self.assertRaisesRegex(ValueError, 'pattern exceeds work area'):
+            generate(machine, replace(settings, burn_labels=True))
+        generate(self.machine, replace(settings, burn_labels=True))
+
+    def test_axis_settings_apply_to_hatches_test_lines_and_labels(self):
+        from tracecam.lettering import label_text
+        settings = Calibration(**(self.settings | dict(
+            speeds_x=[300, 500], speeds_y=[600, 800],
+            powers_x=[100, 200], powers_y=[300, 400],
+            passes=1, hatch_angle=45, burn_labels=True)))
+        job = generate(self.machine, settings)
+        self.assertEqual(len(job.samples), 4)
+        self.assertEqual(label_text(100, 300, 300, 600), ('SX100', 'SY300', 'FX300', 'FY600'))
+        # Hatch, isolated test lines, and letters all use the same segment rule.
+        for start, end in zip(job.moves, job.moves[1:]):
+            if not isinstance(end, Expose):
+                continue
+            sample = max((s for s in job.samples if s.x <= start.x and s.y <= start.y),
+                         key=lambda s: (s.y, s.x))
+            angle = math.atan2(abs(end.y-start.y), abs(end.x-start.x))/(math.pi/2)
+            self.assertAlmostEqual(end.feed, sample.feed_x*(1-angle)+sample.feed_y*angle)
+            self.assertAlmostEqual(end.power, sample.power_x*(1-angle)+sample.power_y*angle)
+        self.assertIn('X: F300 mm/min, S100; Y: F600 mm/min, S300', svg(job))
+        self.assertIn('F450 S200', gcode(job))
+
+    def test_axis_settings_validate_pairs_and_unused_power(self):
+        for changes in (dict(speeds_x=[300]), dict(powers_y=[200]),
+                        dict(speeds_x=[]), dict(powers_x=[100, 0]),
+                        dict(speeds_y=[600, float('nan')]),
+                        dict(powers_y=[100, 1001], vertical_test_lines=False),
+                        dict(speeds_x=[.000001, 600])):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                generate(self.machine, Calibration(**(self.settings | changes)))
+
+    def test_legacy_calibration_matches_explicit_equal_axes(self):
+        original = self.job()
+        explicit = generate(self.machine, Calibration(**(self.settings | dict(
+            speeds_x=self.settings['speeds'], speeds_y=self.settings['speeds'],
+            powers_x=self.settings['powers'], powers_y=self.settings['powers']))))
+        self.assertEqual(original.moves, explicit.moves)
+        self.assertEqual(gcode(original), gcode(explicit))
+
+    def test_hatch_angles_and_directions(self):
+        for angle in (0, 45, 90, 135, 180, 270, -30, 390):
+            for alternating in (False, True):
+                with self.subTest(angle=angle, alternating=alternating):
+                    settings = Calibration(**(self.settings | dict(
+                        speeds=[300], powers=[100], passes=1,
+                        hatch_angle=angle, alternate_hatch=alternating)))
+                    job = generate(self.machine, settings)
+                    hatch = job.moves[:-4]  # Separate axis test lines remain unchanged.
+                    self.assertGreaterEqual(len(hatch), 4)
+                    ux, uy = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+                    for index, (start, end) in enumerate(zip(hatch[::2], hatch[1::2])):
+                        dx, dy = end.x-start.x, end.y-start.y
+                        self.assertAlmostEqual(dx*uy-dy*ux, 0)
+                        sign = -1 if alternating and index % 2 else 1
+                        self.assertGreater(sign*(dx*ux+dy*uy), 0)
+                        for point in (start, end):
+                            self.assertTrue(10 <= point.x <= 15)
+                            self.assertTrue(10 <= point.y <= 15)
+                    self.assertEqual([(m.x, m.y) for m in job.moves[-4:]],
+                                     [(10, 18), (15, 18), (18, 10), (18, 15)])
+
+    def test_hatch_overlap_uses_angle_and_elliptical_spot(self):
+        settings = Calibration(**(self.settings | dict(
+            speeds=[300], powers=[100], passes=1, overlap_percent=0)))
+        horizontal = generate(self.machine, settings)
+        vertical = generate(self.machine, replace(settings, hatch_angle=90))
+        self.assertEqual((len(horizontal.moves)-4)//2, 51)
+        self.assertEqual((len(vertical.moves)-4)//2, 26)
 
     def test_gcode_state_at_every_motion(self):
         job = self.job()
@@ -82,7 +210,10 @@ class CalibrationTests(unittest.TestCase):
         cases = [dict(speeds=[]), dict(powers=[1001]), dict(speeds=[float("nan")]),
                  dict(powers=[float("inf")]), dict(passes=True), dict(passes=0),
                  dict(origin_x=-1), dict(origin_y=99), dict(hatch_spacing=0),
-                 dict(hatch_spacing=6), dict(passes=1.5), dict(speeds=[0.000001])]
+                 dict(hatch_spacing=6), dict(passes=1.5), dict(speeds=[0.000001]),
+                 dict(hatch_angle=float('nan')), dict(hatch_angle=float('inf')),
+                 dict(hatch_angle=True), dict(alternate_hatch=1), dict(alternate_hatch='false'),
+                 dict(horizontal_test_lines=1), dict(vertical_test_lines='false'), dict(burn_labels=1)]
         for changes in cases:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 generate(self.machine, Calibration(**(self.settings | changes)))
