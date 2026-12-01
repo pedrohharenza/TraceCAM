@@ -7,9 +7,9 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QSettings, Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QApplication, QGraphicsItemGroup
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QGraphicsItemGroup, QSpinBox
 from tracecam.core import Machine, MotionJob, Travel, Expose
 from tracecam.exposure import ExposurePreview, gradient_color
 from tracecam.ui import BoardView, MainWindow, DEFAULTS, COLORS, motion_paths, prepare, prepare_workspace
@@ -67,7 +67,7 @@ class ExposureTests(unittest.TestCase):
                 default = view.exposure_item(self.result)
                 again = view.exposure_item(self.result)
                 self.assertIsInstance(default, GPUItem)
-                self.assertEqual(default.width, 3)
+                self.assertEqual(default.width, 2)
                 self.assertIs(default.mesh, again.mesh)
                 self.assertEqual(build.call_count, 1)
                 self.assertEqual(default.mesh.count, 2)
@@ -141,6 +141,68 @@ class ExposureTests(unittest.TestCase):
         view.deleteLater()
         self.app.processEvents()
 
+    def test_width_changes_preserve_view_and_apply_to_all_colors(self):
+        view = BoardView()
+        try:
+            view.display(self.result, {'Exposure': False, 'Travel': False})
+            transform = view.transform()
+            for mode in ('default', 'speed', 'power'):
+                view.set_exposure_color_mode(mode)
+                old = view.layers['Exposure']
+                old.setZValue(7)
+                width = view.exposure_line_width + 1
+                view.set_exposure_line_width(width)
+                item = view.layers['Exposure']
+                children = item.childItems() if isinstance(item, QGraphicsItemGroup) else [item]
+                self.assertTrue(all(child.pen().widthF() == width for child in children))
+                self.assertFalse(item.isVisible())
+                self.assertEqual(item.zValue(), 7)
+                self.assertEqual(view.transform(), transform)
+                self.assertIs(view.last_display[0], self.result)
+            for invalid in (0, 51, 2.5):
+                with self.assertRaises(ValueError):
+                    view.set_exposure_line_width(invalid)
+        finally:
+            view.close()
+            view.deleteLater()
+
+    def test_preferences_apply_cancel_defaults_and_persistence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            preferences = QSettings(str(Path(directory) / 'preferences.ini'), QSettings.Format.IniFormat)
+            window = MainWindow(preferences=preferences)
+            failures = []
+            def interact():
+                try:
+                    dialog = window.findChild(QDialog)
+                    spin = dialog.findChild(QSpinBox, 'exposureLineWidth')
+                    buttons = dialog.findChild(QDialogButtonBox)
+                    self.assertEqual(spin.value(), 2)
+                    spin.setValue(5)
+                    buttons.button(QDialogButtonBox.StandardButton.Apply).click()
+                    self.assertEqual(window.view.exposure_line_width, 5)
+                    buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).click()
+                    self.assertEqual(spin.value(), 2)
+                    buttons.button(QDialogButtonBox.StandardButton.Cancel).click()
+                except Exception as error:
+                    failures.append(error)
+                    window.findChild(QDialog).reject()
+            try:
+                edit = next(a.menu() for a in window.menuBar().actions() if a.text() == '&Edit')
+                QTimer.singleShot(0, interact)
+                edit.actions()[0].trigger()
+                if failures:
+                    raise failures[0]
+                self.assertEqual(window.view.exposure_line_width, 5)
+                restored = MainWindow(preferences=QSettings(preferences.fileName(), QSettings.Format.IniFormat))
+                try:
+                    self.assertEqual(restored.view.exposure_line_width, 5)
+                finally:
+                    restored.close()
+                    restored.deleteLater()
+            finally:
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()
     def test_calibration_project_and_session_keep_colors_and_values(self):
         config = {'machine': DEFAULTS['machine'], 'calibration': {**DEFAULTS['calibration'],
                    'speeds': [100, 200], 'powers': [50, 300], 'square_size': .5, 'hatch_spacing': .1}}

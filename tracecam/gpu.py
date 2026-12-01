@@ -574,7 +574,9 @@ class GPUViewport(QOpenGLWidget):
             program.setUniformValue('color', QVector4D(rgba.redF(), rgba.greenF(), rgba.blueF(), 1))
             if mesh.lines:
                 program.setUniformValue('viewport', QVector2D(logical_width*dpr, logical_height*dpr))
-                program.setUniformValue(program.uniformLocation('radius'), float(width*dpr/2))
+                # Select the float overload explicitly: PySide can dispatch the
+                # generic scalar setter to glUniform1i, leaving a float at zero.
+                program.setUniformValue1f(program.uniformLocation('radius'), float(width*dpr/2))
                 program.setUniformValue(program.uniformLocation('dashed'), int(dashed))
                 attributes = [('start', 0), ('end', 8)] if self.instanced else [('start', 0), ('end', 8), ('corner', 16)]
                 stride = 16 if self.instanced else 24
