@@ -45,7 +45,11 @@ DEFAULTS = {
                       origin_x=5, origin_y=5, feed=600, feed_x=600, feed_y=600, power=200, power_x=200, power_y=200,
                       contour_count=2, contour_offset=0.005, overlap_percent=None, passes=1, path_tolerance=0.0005),
     'calibration': dict(speeds=[300, 600, 900], powers=[100, 200, 300], origin_x=10,
-                        origin_y=10, square_size=5, gap=3, hatch_spacing=0.1, overlap_percent=None, passes=1),
+                        speeds_x=[300, 600, 900], speeds_y=[300, 600, 900],
+                        powers_x=[100, 200, 300], powers_y=[100, 200, 300],
+                        origin_y=10, square_size=5, gap=3, hatch_spacing=0.1, overlap_percent=None,
+                        hatch_angle=0, alternate_hatch=True, horizontal_test_lines=True,
+                        vertical_test_lines=True, burn_labels=False, passes=1),
     'mask': {**asdict(MaskSettings()), 'power_x': 100, 'power_y': 100, 'feed_x': 600, 'feed_y': 600},
 }
 LABELS = {
@@ -62,8 +66,16 @@ LABELS = {
     'power_x': 'Horizontal power (S)', 'power_y': 'Vertical power (S)',
     'feed_x': 'Horizontal feed (mm/min)', 'feed_y': 'Vertical feed (mm/min)',
     'powers': 'Powers (S, comma separated)', 'square_size': 'Square size (mm)',
+    'speeds_x': 'Horizontal feeds (mm/min, comma separated)',
+    'speeds_y': 'Vertical feeds (mm/min, comma separated)',
+    'powers_x': 'Horizontal powers (S, comma separated)',
+    'powers_y': 'Vertical powers (S, comma separated)',
     'gap': 'Gap (mm)', 'hatch_spacing': 'Hatch spacing (mm)',
     'hatch_angle': 'Hatch angle (degrees)', 'opening_offset': 'Area adjustment offset (mm)',
+    'alternate_hatch': 'Alternate burn direction',
+    'horizontal_test_lines': 'Burn horizontal test lines',
+    'vertical_test_lines': 'Burn vertical test lines',
+    'burn_labels': 'Burn power and speed labels',
     'finish_outline': 'Burn outline after filling', 'interpretation': 'Clearing region',
     'travel_feed': 'Speed between burn lines (laser off, mm/min)',
     'optimize_travel': 'Optimize pad travel',
@@ -74,6 +86,38 @@ LABELS = {
     'heat_min_travel_feed': 'Minimum cooling travel speed (mm/min)',
 }
 SETTING_DESCRIPTIONS = {
+    'speeds_x': 'Lists the speeds for horizontal burns in each calibration row, in millimeters per minute. '
+                'Separate values with commas, for example: 300, 600, 900.\n\n'
+                'The first horizontal speed pairs with the first vertical speed, the second with the second, and so on. '
+                'Both lists must have the same number of entries. Slanted lines blend the two speeds according to their angle.',
+    'speeds_y': 'Lists the speeds for vertical burns in each calibration row, in millimeters per minute. '
+                'Separate values with commas, for example: 400, 700, 1000.\n\n'
+                'Each value pairs with the horizontal speed in the same list position. Both lists must have the same number of entries. '
+                'At constant power, slower movement gives a stronger burn. Slanted lines blend the horizontal and vertical speeds.',
+    'powers_x': 'Lists the laser S values for horizontal burns in each calibration column. '
+                'Separate values with commas, for example: 100, 200, 300.\n\n'
+                'The first horizontal power pairs with the first vertical power, the second with the second, and so on. '
+                'Both lists must have the same number of entries. Slanted lines blend the two powers according to their angle.',
+    'powers_y': 'Lists the laser S values for vertical burns in each calibration column. '
+                'Separate values with commas, for example: 150, 250, 350.\n\n'
+                'Each value pairs with the horizontal power in the same list position. Both lists must have the same number of entries. '
+                'Higher values generally give a stronger burn at the same speed. Values cannot exceed Maximum S value.',
+    'burn_labels': 'Burns power and speed text above each calibration sample. When both directions use the same settings, labels look like S200 and F600. '
+                   'When they differ, four lines show SX, SY, FX, and FY: X is horizontal and Y is vertical. '
+                   'S uses the controller power scale; F is in millimeters per minute.\n\n'
+                   'Letters are 1.5 mm tall. TraceCAM adds space between samples to keep labels separate from the squares and test lines, so the pattern may need more board space.\n\n'
+                   'Each label burns once after its square repetitions. Its strokes use that sample\'s horizontal and vertical power and speed. Very weak or strong test settings may make the text hard to read. '
+                   'Turn this off to keep only the preview labels; no text will be burned.',
+    'horizontal_test_lines': 'Adds a separate horizontal test line above each calibration square, using that sample\'s speed and power.\n\n'
+                             'Turn it on to compare a single horizontal burn with the filled square. Turn it off to skip this line and its travel moves. '
+                             'The fill lines inside the square and the separate vertical test line are controlled independently. Sample positions stay the same.',
+    'vertical_test_lines': 'Adds a separate vertical test line to the right of each calibration square, using that sample\'s speed and power.\n\n'
+                           'Turn it on to compare a single vertical burn with the filled square. Turn it off to skip this line and its travel moves. '
+                           'The fill lines inside the square and the separate horizontal test line are controlled independently. Sample positions stay the same.',
+    'alternate_hatch': 'Chooses whether neighboring fill lines burn in opposite directions.\n\n'
+                       'On: burn one line forward, then the next backward. This usually shortens laser-off travel. '
+                       'Off: burn every line in the direction set by Hatch angle, returning to the next start with the laser off.\n\n'
+                       'This affects the filled calibration squares. The separate horizontal and vertical test lines stay unchanged.',
     'controller': 'Selects the type of controller that receives the exported movement commands. Currently, GRBL 1.1 is supported.\n\n'
                   'This tells TraceCAM how to write the output file. It does not connect to the machine or change its firmware.',
     'laser_mode': 'Chooses how the controller handles laser power during a burn.\n\n'
@@ -1646,7 +1690,7 @@ class MainWindow(QMainWindow):
                     field = QLineEdit('' if value is None else ', '.join(map(str, value)) if isinstance(value, list) else str(value))
                     field.textChanged.connect(self.settings_edited)
                 self.fields[section, key] = field
-                if key in ('hatch_spacing', 'contour_offset'):
+                if key in ('hatch_spacing', 'contour_offset') or (section == 'calibration' and key in ('speeds', 'powers')):
                     # Retain original spacing for old projects and sessions;
                     # only overlap is presented for new edits.
                     field.setParent(content)
@@ -1700,6 +1744,13 @@ class MainWindow(QMainWindow):
                         description = (f'Sets the {axis} position of the calibration pattern lower-left corner, in millimeters.\n\n'
                                        f'Increasing this by 1 mm moves the whole test pattern 1 mm toward larger {axis} coordinates. '
                                        'It changes the placement without changing the size or spacing of the samples.')
+                    if section == 'calibration' and key == 'hatch_angle':
+                        description = ('Sets the direction of the lines filling each calibration square. '
+                                       'Use 0 degrees to burn toward the right, 90 upward, 180 toward the left, or 270 downward. '
+                                       'Other angles, such as 45 degrees, make diagonal lines.\n\n'
+                                       'With Alternate burn direction on, every second line burns in the opposite direction. '
+                                       'Line overlap uses the laser spot width for the selected angle. '
+                                       'The separate horizontal and vertical test lines stay unchanged.')
                     field.setToolTip(description)
                 title = LABELS.get(key, key.replace('_', ' ').title())
                 # Qt rich-text tables constrain the text width and wrap long
@@ -2188,6 +2239,9 @@ class MainWindow(QMainWindow):
                 # values are explicit, so generation never needs this fallback.
                 values['power'] = values['power_y']
                 values['feed'] = values['feed_y']
+            if section == 'calibration':
+                values['speeds'] = values['speeds_y']
+                values['powers'] = values['powers_y']
             config[section] = values
         self.validate_config(config)
         return config
@@ -2220,6 +2274,11 @@ class MainWindow(QMainWindow):
         for section, values in config.items():
             # Include dataclass defaults for optional fields omitted in JSON.
             merged = {**DEFAULTS[section], **values}
+            if section == 'calibration':
+                for name in ('speeds', 'powers'):
+                    for axis in ('x', 'y'):
+                        key = f'{name}_{axis}'
+                        merged[key] = values[key] if values.get(key) is not None else merged[name]
             if section in ('isolation', 'mask'):
                 for axis in ('power_x', 'power_y', 'feed_x', 'feed_y'):
                     merged[axis] = values.get(axis) if values.get(axis) is not None else merged[axis.rsplit('_', 1)[0]]

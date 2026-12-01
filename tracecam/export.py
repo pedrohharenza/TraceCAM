@@ -70,9 +70,13 @@ def svg(job: Job) -> str:
     lines.append('</g></g><g font-family="sans-serif" font-size="2">')
     for sample in job.samples:
         lines.append(f'<text x="{fmt(sample.x)}" y="{fmt(height - sample.y + 2)}">#{sample.index}</text>')
-    lines.append(f'<text x="0" y="{fmt(height + 5)}">Red: exposure. Blue: travel. +X right, +Y up. Initial travel unknown. Labels are preview only.</text>')
+    lines.append(f'<text x="0" y="{fmt(height + 5)}">Red: exposure. Blue: travel. +X right, +Y up. Initial travel unknown. Sample numbers and legend are preview only; enabled burned labels appear as exposure paths.</text>')
     lines.append(f'<text x="0" y="{fmt(height + 10)}">Orange: estimated burn footprint. Spot diameters X={fmt(2 * rx)}, Y={fmt(2 * ry)} mm.</text>')
     for index, sample in enumerate(job.samples):
-        lines.append(f'<text x="0" y="{fmt(height + 15 + index * 5)}">#{sample.index}: F{fmt(sample.feed)} mm/min, S{fmt(sample.power)}, {job.calibration.passes} pass(es)</text>')
+        details = f'F{fmt(sample.feed)} mm/min, S{fmt(sample.power)}'
+        if sample.feed_x is not None and (sample.feed_x != sample.feed_y or sample.power_x != sample.power_y):
+            details = (f'X: F{fmt(sample.feed_x)} mm/min, S{fmt(sample.power_x)}; '
+                       f'Y: F{fmt(sample.feed_y)} mm/min, S{fmt(sample.power_y)}')
+        lines.append(f'<text x="0" y="{fmt(height + 15 + index * 5)}">#{sample.index}: {details}, {job.calibration.passes} pass(es)</text>')
     lines.append('</g></svg>')
     return "\n".join(lines) + "\n"
