@@ -13,13 +13,13 @@ import tempfile
 from threading import Event
 from time import perf_counter
 
-from PySide6.QtCore import QEvent, QMimeData, QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, Signal, Slot
+from PySide6.QtCore import QEvent, QMimeData, QObject, QPointF, QRunnable, QRectF, QSettings, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtGui import QActionGroup, QColor, QDrag, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QTransform
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGraphicsScene, QGridLayout,
     QGraphicsItem, QGraphicsItemGroup, QGraphicsPathItem, QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu, QMenuBar, QPushButton, QDialog, QTableWidget, QTableWidgetItem, QAbstractItemView,
-    QScrollArea, QSplitter, QSplitterHandle, QToolButton, QVBoxLayout, QWidget,
+    QScrollArea, QSpinBox, QDialogButtonBox, QSplitter, QSplitterHandle, QToolButton, QVBoxLayout, QWidget,
 )
 from shapely.affinity import scale
 from shapely.geometry import LineString, box
@@ -1036,6 +1036,7 @@ class BoardView(QGraphicsView):
         self.gpu_enabled = False
         self.last_display = None
         self.exposure_color_mode = 'default'
+        self.exposure_line_width = 2
         self.backend_message = 'CPU preview'
         self.coordinate_text = 'X —   Y — mm'
         if os.environ.get('TRACECAM_RENDERER', 'auto') != 'cpu' and QApplication.platformName() not in ('offscreen', 'minimal'):
@@ -1179,23 +1180,23 @@ class BoardView(QGraphicsView):
         if self.exposure_color_mode == 'default' or preview is None or not len(preview.segments):
             if self.gpu_enabled:
                 from .gpu import GPUItem
-                return GPUItem(self.viewport(), exposure_mesh(result), COLORS['Exposure'], 3)
+                return GPUItem(self.viewport(), exposure_mesh(result), COLORS['Exposure'], self.exposure_line_width)
             item = QGraphicsPathItem(result['layers']['Exposure'])
             pen = QPen(QColor(COLORS['Exposure']))
             pen.setCosmetic(True)
-            pen.setWidthF(3)
+            pen.setWidthF(self.exposure_line_width)
             item.setPen(pen)
             return item
         group = QGraphicsItemGroup()
         for color, path, mesh in preview.groups(self.exposure_color_mode, self.gpu_enabled):
             if mesh is not None:
                 from .gpu import GPUItem
-                item = GPUItem(self.viewport(), mesh, color, 3)
+                item = GPUItem(self.viewport(), mesh, color, self.exposure_line_width)
             else:
                 item = QGraphicsPathItem(path)
                 pen = QPen(QColor(color))
                 pen.setCosmetic(True)
-                pen.setWidthF(3)
+                pen.setWidthF(self.exposure_line_width)
                 item.setPen(pen)
             group.addToGroup(item)
         return group
@@ -1206,6 +1207,16 @@ class BoardView(QGraphicsView):
         if mode == self.exposure_color_mode:
             return
         self.exposure_color_mode = mode
+        self.refresh_exposure_item()
+
+    def set_exposure_line_width(self, width):
+        if type(width) is not int or not 1 <= width <= 50:
+            raise ValueError('Exposure line width must be between 1 and 50 px')
+        if width != self.exposure_line_width:
+            self.exposure_line_width = width
+            self.refresh_exposure_item()
+
+    def refresh_exposure_item(self):
         if self.last_display and 'Exposure' in self.layers:
             # Replace only this layer; keep camera, visibility, order and paths.
             old = self.layers['Exposure']
@@ -1349,8 +1360,9 @@ class BoardView(QGraphicsView):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, preferences=None):
         super().__init__()
+        self.preferences = preferences if preferences is not None else QSettings('TraceCAM', 'TraceCAM')
         self.setWindowTitle('TraceCAM — PCB laser workspace')
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.setContentsMargins(0, 0, 0, 0)
@@ -1473,6 +1485,8 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction('&Load settings…', self.load_settings)
         file_menu.addAction('Save se&ttings…', self.save_settings)
+        edit_menu = self.menuBar().addMenu('&Edit')
+        edit_menu.addAction('&Preferences…', self.show_preferences)
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
@@ -1698,6 +1712,11 @@ class MainWindow(QMainWindow):
         layers_scroll.setWidget(layers_content)
         layers_layout.addWidget(layers_scroll, 1)
         self.view = BoardView()
+        try:
+            width = int(self.preferences.value('appearance/exposure_line_width', 2))
+            self.view.set_exposure_line_width(width)
+        except (ValueError, TypeError, OverflowError):
+            pass  # Invalid stored preferences retain the 2 px default.
         self.layer_stack.order_changed.connect(self.sync_layer_order)
         self.sync_layer_order()
         right_layout.addWidget(self.view, 1)
@@ -1740,6 +1759,46 @@ class MainWindow(QMainWindow):
             for section, other in (('isolation', 'mask'), ('mask', 'isolation')):
                 self.fields[section, axis].textChanged.connect(self.fields[other, axis].setText)
         self.add_message('Open a Gerber to begin. Calibration does not require a Gerber.')
+
+    def show_preferences(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Preferences')
+        dialog.setMinimumWidth(360)
+        layout = QVBoxLayout(dialog)
+        heading = QLabel('Customization')
+        layout.addWidget(heading)
+        form = QFormLayout()
+        width = QSpinBox(dialog)
+        width.setObjectName('exposureLineWidth')
+        width.setRange(1, 50)
+        width.setSuffix(' px')
+        width.setValue(self.view.exposure_line_width)
+        form.addRow('Exposure line width:', width)
+        layout.addLayout(form)
+        note = QLabel('Changes apply to all exposure colors. Default: 2 px.')
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
+                                  QDialogButtonBox.StandardButton.Cancel |
+                                  QDialogButtonBox.StandardButton.Apply |
+                                  QDialogButtonBox.StandardButton.RestoreDefaults)
+        layout.addWidget(buttons)
+
+        def apply():
+            self.view.set_exposure_line_width(width.value())
+            self.preferences.setValue('appearance/exposure_line_width', width.value())
+            self.preferences.sync()
+
+        def accept():
+            apply()
+            dialog.accept()
+
+        buttons.accepted.connect(accept)
+        buttons.rejected.connect(dialog.reject)
+        buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(apply)
+        buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).clicked.connect(lambda: width.setValue(2))
+        dialog.exec()
+        dialog.deleteLater()
 
     def settings_edited(self, *_):
         if self.busy and getattr(self, 'keep_running_settings', False):
