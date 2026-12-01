@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, replace
 from hashlib import sha256
+from html import escape
 from collections import OrderedDict
 from datetime import datetime
 import json
@@ -64,13 +65,87 @@ LABELS = {
     'gap': 'Gap (mm)', 'hatch_spacing': 'Hatch spacing (mm)',
     'hatch_angle': 'Hatch angle (degrees)', 'opening_offset': 'Area adjustment offset (mm)',
     'finish_outline': 'Burn outline after filling', 'interpretation': 'Clearing region',
-    'travel_feed': 'Within-opening laser-off speed (mm/min)',
+    'travel_feed': 'Speed between burn lines (laser off, mm/min)',
     'optimize_travel': 'Optimize pad travel',
     'heat_adaptation': 'Adapt heat per opening (calibrate first)',
     'heat_target': 'Target peak heating (relative index)',
     'heat_response_time': 'Cooling response time (seconds)',
     'heat_min_power': 'Minimum effective power (S)',
     'heat_min_travel_feed': 'Minimum cooling travel speed (mm/min)',
+}
+SETTING_DESCRIPTIONS = {
+    'controller': 'Selects the type of controller that receives the exported movement commands. Currently, GRBL 1.1 is supported.\n\n'
+                  'This tells TraceCAM how to write the output file. It does not connect to the machine or change its firmware.',
+    'laser_mode': 'Chooses how the controller handles laser power during a burn.\n\n'
+                  'M3 keeps the commanded power constant. M4 asks GRBL to reduce power when motion slows down, helping avoid extra burning during slow movement.\n\n'
+                  'The controller must support the selected mode and be configured for laser use.',
+    'width': 'Sets the usable machine width along X, in millimeters. Burn paths, including the laser spot, must fit inside this area.\n\n'
+             'Use the actual working width of your machine. Increasing this number only changes the software limit; it does not give the machine more travel.',
+    'height': 'Sets the usable machine height along Y, in millimeters. Burn paths, including the laser spot, must fit inside this area.\n\n'
+              'Use the actual working height of your machine. Increasing this number only changes the software limit; it does not give the machine more travel.',
+    'max_power': 'Sets the highest laser power number that TraceCAM allows. This must match the full-power S value configured in your controller.\n\n'
+                 'For example, on a 0 to 1000 scale, S500 requests half of the full scale. S values are controller commands, not watts or a measurement of actual laser output.',
+    'max_travel_x': 'Sets the largest X position allowed for the center of the laser during generated movements.\n\n'
+                    'For example, 220 means movement coordinates cannot go beyond X = 220 mm. Work width also limits where the full burn spot can fit.',
+    'max_travel_y': 'Sets the largest Y position allowed for the center of the laser during generated movements.\n\n'
+                    'For example, 220 means movement coordinates cannot go beyond Y = 220 mm. Work height also limits where the full burn spot can fit.',
+    'laser_spot_x': 'Sets the width of the mark made by the laser along X, in millimeters. Use a value measured from a burn test.\n\n'
+                    'TraceCAM uses this to keep burns away from protected copper and to space overlapping lines. A larger value makes the software treat the burn as wider; it does not change the physical laser focus.',
+    'laser_spot_y': 'Sets the height of the mark made by the laser along Y, in millimeters. Use a value measured from a burn test.\n\n'
+                    'TraceCAM uses this to keep burns away from protected copper and to space overlapping lines. X and Y can differ when the laser spot is oval. This does not change the physical laser focus.',
+    'board_x': 'Sets the X position of the rectangular board lower-left corner, in millimeters. Increasing it moves the board rectangle toward larger X coordinates.\n\n'
+               'This positions the board limit, not the artwork. If a boundary layer is selected, that layer defines the board instead.',
+    'board_y': 'Sets the Y position of the rectangular board lower-left corner, in millimeters. Increasing it moves the board rectangle toward larger Y coordinates.\n\n'
+               'This positions the board limit, not the artwork. If a boundary layer is selected, that layer defines the board instead.',
+    'board_width': 'Sets the rectangular board size along X, in millimeters. Isolation burns must fit inside this board.\n\n'
+                   'Changing this value changes the board limit without resizing the artwork. If a boundary layer is selected, its shape defines the board instead.',
+    'board_height': 'Sets the rectangular board size along Y, in millimeters. Isolation burns must fit inside this board.\n\n'
+                    'Changing this value changes the board limit without resizing the artwork. If a boundary layer is selected, its shape defines the board instead.',
+    'origin_x': 'Sets where the artwork reference point sits along the machine X axis, in millimeters.\n\n'
+                'Increasing this by 1 mm moves the artwork 1 mm toward larger X coordinates. All aligned source layers move together, keeping their positions relative to each other.',
+    'origin_y': 'Sets where the artwork reference point sits along the machine Y axis, in millimeters.\n\n'
+                'Increasing this by 1 mm moves the artwork 1 mm toward larger Y coordinates. All aligned source layers move together, keeping their positions relative to each other.',
+    'feed': 'Sets how fast the laser moves while burning, in millimeters per minute. For example, 600 mm/min is 10 mm per second.\n\n'
+            'At the same constant power, slower movement puts more energy into each part of the line. Faster movement puts less energy into it. Actual motion also depends on the controller.',
+    'power': 'Sets the laser power command used while burning. It uses the controller S scale and cannot exceed Maximum S value.\n\n'
+             'At the same speed, a higher value generally produces a stronger burn. Use test burns to find a value that removes the coating cleanly.',
+    'feed_x': 'Sets the speed while burning horizontal lines, in millimeters per minute. It applies in both left-to-right and right-to-left movement.\n\n'
+              'At constant power, slower movement gives a stronger burn; faster movement gives a lighter burn. Slanted lines use a blend of the horizontal and vertical speeds.',
+    'feed_y': 'Sets the speed while burning vertical lines, in millimeters per minute. It applies in both upward and downward movement.\n\n'
+              'At constant power, slower movement gives a stronger burn; faster movement gives a lighter burn. Slanted lines use a blend of the horizontal and vertical speeds.',
+    'power_x': 'Sets the laser power while burning horizontal lines, in either direction, using the controller S scale.\n\n'
+               'Increase it if horizontal test lines need a stronger burn. This lets you tune horizontal and vertical burns separately. Slanted lines use a blend of both power settings.',
+    'power_y': 'Sets the laser power while burning vertical lines, in either direction, using the controller S scale.\n\n'
+               'Increase it if vertical test lines need a stronger burn. This lets you tune horizontal and vertical burns separately. Slanted lines use a blend of both power settings.',
+    'contour_count': 'Sets how many burn loops are drawn around the copper that must remain protected. Each additional loop is farther from the copper.\n\n'
+                     'More loops clear a wider surrounding area and take more time. This adds neighboring paths; Burn repetitions runs existing paths again.',
+    'contour_offset': 'Sets the distance between neighboring isolation loops, in millimeters. Smaller spacing places the loops closer together.\n\n'
+                      'This is an older spacing setting, used only when Line overlap is blank.',
+    'path_tolerance': 'Allows TraceCAM to replace several tiny movement segments with a longer one, while keeping close to the original generated path.\n\n'
+                      'A larger value allows more simplification and fewer movement commands, but curves may look less smooth. The default 0.0005 mm allows up to 0.5 micrometers of change. Set 0 to disable it.\n\n'
+                      'TraceCAM keeps the original path if it cannot simplify it while preserving closed loops, copper clearance, and board limits. This setting does not change isolation width or physical machine accuracy.',
+    'passes': 'Sets how many times the burn paths are repeated. A value of 1 burns each path once; 2 burns it twice.\n\n'
+              'More repetitions can help remove coating left after the first burn, but add processing time and heat. They do not add lines or change the spacing between them.',
+    'speeds': 'Lists the burn speeds to compare in the calibration pattern, in millimeters per minute. Separate values with commas, for example: 300, 600, 900.\n\n'
+              'Each speed gets its own row of samples and is tested with every listed power. More values create a larger pattern and take longer to burn.',
+    'powers': 'Lists the laser power commands to compare in the calibration pattern. Separate values with commas, for example: 100, 200, 300.\n\n'
+              'Each power gets its own column of samples and is tested with every listed speed. Values use the controller S scale and must not exceed Maximum S value.',
+    'square_size': 'Sets the side length of each filled calibration square, in millimeters. For example, 5 makes each square 5 by 5 mm.\n\n'
+                   'Larger squares give you more burned area to inspect, but use more board space and take longer to process.',
+    'gap': 'Sets the space between a calibration square and its separate horizontal and vertical test lines, in millimeters.\n\n'
+           'A larger gap makes the test marks easier to distinguish and spreads the samples farther apart, so the complete pattern needs more board space.',
+    'hatch_spacing': 'Sets the distance between neighboring fill lines, in millimeters. Smaller values add more lines and take longer to burn; larger values can leave gaps.\n\n'
+                     'This is an older spacing setting, used only when Line overlap is blank.',
+    'hatch_angle': 'Sets the direction of the lines that fill each pad. Use 0 degrees for horizontal lines, 90 for vertical lines, or 45 for diagonal lines.\n\n'
+                   'Changing direction changes the length and number of lines needed to fill a pad. If no usable lines fit inside an opening, TraceCAM tries a direction turned by 90 degrees.',
+    'opening_offset': 'Makes the area to clear larger or smaller before the burn paths are calculated. The value is in millimeters.\n\n'
+                      'A positive value moves the boundary outward; a negative value moves it inward. For example, 0.01 expands it by 0.01 mm on each side. Zero keeps the original size. TraceCAM then accounts for the laser spot when placing the paths.',
+    'finish_outline': 'Burns around the edge of each opening after filling it with lines. This helps finish the boundary between the cleared area and the coating.\n\n'
+                      'Turning it on adds a burn around the edge, increasing processing time and exposure there. Turning it off uses only the fill paths.',
+    'travel_feed': 'Controls how fast the laser moves between burn lines inside the same pad, with the laser switched off.\n\n'
+                   'The laser burns one line at the burn feed, switches off and moves to the next line at this speed, then switches on to burn again.\n\n'
+                   'A lower value gives the pad more time to cool between lines, but increases processing time. A higher value reduces that cooling time.\n\n'
+                   'This does not change the burning speed or the travel speed between separate pads.',
 }
 COLORS = {'Board': '#76889a', 'Copper': '#bb7b42', 'Outlines': '#bb7b42', 'Burn footprint': '#eeb252',
           'Heat: lower estimate': '#60a5fa', 'Heat: middle estimate': '#fbbf24', 'Heat: higher estimate': '#ef4444',
@@ -1449,7 +1524,8 @@ class MainWindow(QMainWindow):
             QListWidget::item:selected { background: #d5eeea; color: #134e4a; }
             QSplitter::handle { background: #eef2f6; }
             QStatusBar { background: #e2e8f0; color: #475569; }
-            QToolTip { background: #243247; color: #ffffff; border: none; padding: 5px; }
+            QToolTip { background: #243247; color: #ffffff;
+                border: 1px solid #475569; padding: 10px; }
         ''')
         self.setMenuBar(WorkspaceMenuBar(self))
         self.menuBar().setNativeMenuBar(False)
@@ -1577,10 +1653,12 @@ class MainWindow(QMainWindow):
                     field.hide()
                     continue
                 if key == 'overlap_percent':
-                    field.setToolTip('Overlap across the laser burn width. 50 means half the spot width; '
-                                     '0 means touching burn widths. Must be below 100. Negative values leave gaps. '
-                                     'Uses the X/Y spot sizes and path direction automatically. '
-                                     'Blank retains legacy spacing from an older project.')
+                    field.setToolTip('Sets how much neighboring burn lines overlap, as a percentage of the laser burn width. '
+                                     'At 50%, each line overlaps half of the neighboring line width. At 0%, their edges just touch.\n\n'
+                                     'Higher values place lines closer together, adding more burning and processing time. '
+                                     'Negative values leave gaps. The value must stay below 100%.\n\n'
+                                     'TraceCAM uses the X/Y spot sizes and line direction to calculate the spacing. '
+                                     'Leave blank to use the older spacing value saved in the project.')
                     legacy_key = 'contour_offset' if section == 'isolation' else 'hatch_spacing'
                     legacy = self.fields[section, legacy_key]
                     def update_spacing_hint(*_, target=field, source=legacy):
@@ -1588,26 +1666,57 @@ class MainWindow(QMainWindow):
                     legacy.textChanged.connect(update_spacing_hint)
                     update_spacing_hint()
                 if key == 'optimize_travel':
-                    field.setToolTip('Shorten travel between complete pads using their actual entry and exit points. '
-                                     'Keeps the first pad and all within-pad movements unchanged. '
-                                     'This optimizes distance; thermal separation between pads is not enforced.')
+                    field.setToolTip('Changes the order in which pads are processed to shorten laser-off movement between them. '
+                                     'The first pad stays the same, and the burn lines inside each pad stay unchanged.\n\n'
+                                     'Turning this on can reduce travel time. It chooses shorter travel routes, '
+                                     'but does not deliberately alternate distant pads to give nearby areas more cooling time.')
                 if section == 'mask' and key.startswith('heat_'):
-                    from .thermal import ASSUMPTIONS
                     tips = {
-                        'heat_adaptation': 'Off: calculate estimates only. On: reduce power first, then slow laser-off travel. '
-                                           'Requires a target and minimum power from physical tests.',
-                        'heat_target': 'Target for the highest estimated heating reached during an opening, shown as Peak after. '
-                                       'Leave blank to compare openings without a target. Use the peak index of a successfully '
-                                       'cleared test pad as a starting reference; it is not a temperature.',
-                        'heat_response_time': 'Illustrative default: 1 second. After this much laser-off time, the model '
-                                              'retains about 37% of its previous heat. Larger values mean slower cooling.',
-                        'heat_min_power': 'Lowest S value that reliably clears your resin. Required for adaptation. '
-                                          'Must not exceed either horizontal or vertical power.',
-                        'heat_min_travel_feed': 'Adaptation will not slow internal laser-off travel below this speed. '
-                                               'It does not change burn speed or between-opening rapid travel.',
+                        'heat_adaptation': 'Lets TraceCAM adjust each opening to try to keep its estimated heating below your target. '
+                                           'It first lowers laser power. If needed, it then slows the laser-off moves between burn lines to allow more cooling.\n\n'
+                                           'When off, heating is estimated without changing the burn settings. Before turning it on, '
+                                           'use real burn tests to choose a target and the lowest power that still clears the coating.',
+                        'heat_target': 'Sets the highest estimated heating you want an opening to reach. This is a comparison number, not degrees Celsius.\n\n'
+                                       'Start with the peak index from a test pad that cleared successfully. With heat adaptation on, '
+                                       'a lower target asks for less heating, which may require lower power or longer cooling moves. '
+                                       'The target may not be reachable within your limits. Leave blank to compare estimates without a target.',
+                        'heat_response_time': 'Tells the heat estimate how quickly a pad cools while the laser is off. Larger values mean slower cooling; smaller values mean faster cooling.\n\n'
+                                              'For example, with 1 second, the model keeps about 37% of the previous heat after 1 second without burning. '
+                                              'This does not insert a pause. The default is an example value, so compare it with real burn tests.',
+                        'heat_min_power': 'Sets the lowest laser S value that heat adaptation is allowed to use. Choose the lowest power that still reliably clears your coating in a test burn.\n\n'
+                                          'A lower limit lets adaptation reduce power further, but may leave coating behind if set too low. '
+                                          'This value is required when adaptation is on and cannot exceed either the horizontal or vertical power.',
+                        'heat_min_travel_feed': 'Sets how slowly heat adaptation may move between burn lines with the laser off, in millimeters per minute.\n\n'
+                                               'A lower limit allows longer cooling moves and can increase processing time. For example, 60 mm/min is 1 mm per second. '
+                                               'This is a lower speed limit, not a fixed speed. It does not change burning speed or travel between separate pads.',
                     }
-                    field.setToolTip(tips[key] + '\n\n' + ASSUMPTIONS)
-                form.addRow(LABELS.get(key, key.replace('_', ' ').title()), field)
+                    field.setToolTip(tips[key] + '\n\nThese are rough heat estimates, not measured temperatures. '
+                                     'The model treats each opening as starting cool and does not model heat from nearby pads or connected copper. '
+                                     'Actual machine motion and material behavior can differ. Use real burn tests to tune the settings.')
+                if not field.toolTip():
+                    description = SETTING_DESCRIPTIONS[key]
+                    if section == 'calibration' and key in ('origin_x', 'origin_y'):
+                        axis = key[-1].upper()
+                        description = (f'Sets the {axis} position of the calibration pattern lower-left corner, in millimeters.\n\n'
+                                       f'Increasing this by 1 mm moves the whole test pattern 1 mm toward larger {axis} coordinates. '
+                                       'It changes the placement without changing the size or spacing of the samples.')
+                    field.setToolTip(description)
+                title = LABELS.get(key, key.replace('_', ' ').title())
+                # Qt rich-text tables constrain the text width and wrap long
+                # descriptions; plain-text tooltips grow almost screen-wide.
+                paragraphs = ''.join(f'<p>{escape(part)}</p>'
+                                     for part in field.toolTip().split('\n\n'))
+                field.setToolTip(f'<qt><table width="320" cellspacing="0" cellpadding="0">'
+                                 f'<tr><td><b>{escape(title)}</b>{paragraphs}</td></tr></table></qt>')
+                label = QLabel(title)
+                label.setToolTip(field.toolTip())
+                # Qt's -1 duration is an automatic timeout, not unlimited.
+                # Use its maximum timer duration so normal hover never expires;
+                # Qt still dismisses the tooltip when the pointer leaves.
+                field.setToolTipDuration(2_147_483_647)
+                label.setToolTipDuration(2_147_483_647)
+                label.setBuddy(field)
+                form.addRow(label, field)
             self.settings_panels[section] = content
             settings_layout.addWidget(content)
         self.settings_panels['machine'].hide()
