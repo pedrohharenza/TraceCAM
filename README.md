@@ -10,12 +10,15 @@ The command-line calibration generator exports GRBL 1.1 G-code, an SVG preview, 
 
 TraceCAM opens maximized and automatically restores the last session. On normal close it saves an atomic archive at `%LOCALAPPDATA%/TraceCAM/last-session.tracecam` on Windows (Qt's generic application-data directory on other platforms). This is separate from manually saved projects. It embeds open Gerbers and preserves all mode settings, source/boundary selection, layer order/visibility, preview camera, sidebar widths, and current generated paths/footprint. Unfinished setting edits are preserved as text; stale paths are not restored as valid output. Closing during a job waits for completion before saving. A damaged session produces a status message and leaves the application usable. **File → New workspace** starts fresh; that workspace becomes the next saved session when closed. This is save-on-close, not periodic crash recovery.
 
-From the project directory, install the desktop extra once and launch:
+On Windows, double-click `TraceCAM.pyw` in the project folder to launch without a console. Windows must associate `.pyw` files with Python. The launcher uses the `.venv` next to it, so each new checkout needs its own environment.
+
+For initial setup, create the environment if needed and install the desktop extra from the project directory:
 
 ```powershell
 .\.venv\Scripts\python -m pip install -e ".[ui]"
-.\.venv\Scripts\python -m tracecam ui
 ```
+
+You can also launch from PowerShell with `.\.venv\Scripts\python -m tracecam ui`.
 
 If needed, create the environment first with `python -m venv .venv`. Installation also provides the `tracecam-ui` desktop entry point. The UI uses Qt for Python (PySide6, including its OpenGL modules); command-line operation does not require Qt. If upgrading an existing installation, rerun the install command above.
 
