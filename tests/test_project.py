@@ -104,6 +104,20 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(restored['artifacts'], original['artifacts'])
         self.assertEqual(restored['layers'], original['layers'])
 
+    def test_legacy_calibration_restores_metadata_without_changing_motion(self):
+        config = {'machine': dict(DEFAULTS['machine']), 'calibration': DEFAULTS['calibration']}
+        config['machine'].pop('material')
+        result = prepare('', config, 'calibration')
+        expected = result['artifacts']['calibration.gcode']
+        legacy = expected[expected.index('; TraceCAM calibration - '):]
+        result['artifacts']['calibration.gcode'] = legacy
+        save_project(self.filename, config, '', b'', result, self.view)
+        with patch('tracecam.ui.generate', side_effect=AssertionError('Unexpected regeneration')):
+            restored = load_project(self.filename)['result']
+        self.assertEqual(restored['artifacts']['calibration.gcode'], expected)
+        save_project(self.filename, config, '', b'', restored, self.view)
+        self.assertEqual(load_project(self.filename)['result']['artifacts']['calibration.gcode'], expected)
+
     def test_ui_save_open_restores_embedded_source_view_and_export(self):
         window = MainWindow()
         self.addCleanup(window.close)

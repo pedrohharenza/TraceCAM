@@ -40,7 +40,7 @@ from .exposure import ExposurePreview, MODES as EXPOSURE_MODES, gradient_color
 DEFAULTS = {
     'machine': dict(controller='grbl-1.1', width=220, height=220, max_power=1000,
                     laser_mode='M4', max_travel_x=220, max_travel_y=220,
-                    laser_spot_x=0.02, laser_spot_y=0.01),
+                    laser_spot_x=0.02, laser_spot_y=0.01, material=''),
     'isolation': dict(board_x=4, board_y=4, board_width=26, board_height=36,
                       origin_x=5, origin_y=5, feed=600, feed_x=600, feed_y=600, power=200, power_x=200, power_y=200,
                       contour_count=2, contour_offset=0.005, overlap_percent=None, passes=1,
@@ -56,6 +56,7 @@ DEFAULTS = {
 LABELS = {
     'width': 'Work width (mm)', 'height': 'Work height (mm)', 'max_power': 'Maximum S value',
     'max_travel_x': 'Maximum X travel (mm)', 'max_travel_y': 'Maximum Y travel (mm)',
+    'material': 'Material (optional)',
     'laser_spot_x': 'Spot X diameter (mm)', 'laser_spot_y': 'Spot Y diameter (mm)',
     'board_x': 'Board X (mm)', 'board_y': 'Board Y (mm)', 'board_width': 'Board width (mm)',
     'board_height': 'Board height (mm)', 'origin_x': 'Artwork origin X (mm)',
@@ -88,6 +89,8 @@ LABELS = {
     'heat_min_travel_feed': 'Minimum cooling travel speed (mm/min)',
 }
 SETTING_DESCRIPTIONS = {
+    'material': 'Names the material in the Mainsail G-code header. Leave blank to omit it. '
+                'This label does not change speed or power. Use up to 64 printable ASCII characters without !, ? or ~.',
     'etching_compensation': 'Keeps extra copper around the artwork to allow for copper lost sideways during etching. '
                             'TraceCAM enlarges the protected copper area, then places the isolation paths around it.\n\n'
                             'The value is added on each side. For example, 0.02 mm makes a straight 0.30 mm track about 0.34 mm wide before etching. '

@@ -1,17 +1,85 @@
 """Render the same validated movements as GRBL G-code and SVG."""
 
+from math import hypot
+import re
+
 from .cancellation import checkpoint
 
-from .core import Expose, Job, validate_moves
+from .core import Expose, Job, Machine, MotionJob, Travel, validate_moves
 
 
 def fmt(value):
     return f"{value:.4f}".rstrip("0").rstrip(".") or "0"
 
 
-def gcode(job: Job) -> str:
+def _laser_header(job: Job | MotionJob) -> list[str]:
+    # Estimate in work coordinates. The actual initial position is unknown.
+    # The Klipper laser parser starts at F1500 and G0 retains the last feed.
+    x = y = seconds = peak_power = peak_feed = 0.0
+    feed = 1500.0
+    left = bottom = float('inf')
+    right = top = 0.0
+    for index, move in enumerate(job.moves):
+        if index % 512 == 0:
+            checkpoint()
+        nx, ny = round(move.x, 4), round(move.y, 4)
+        if move.feed is not None:
+            feed = round(move.feed, 4)
+        seconds += hypot(nx - x, ny - y) * 60 / feed
+        if isinstance(move, Expose):
+            # Include the start of each stroke, even when reached by G0.
+            left, right = min(left, x, nx), max(right, x, nx)
+            bottom, top = min(bottom, y, ny), max(top, y, ny)
+            peak_power = max(peak_power, round(move.power, 4))
+            peak_feed = max(peak_feed, feed)
+        x, y = nx, ny
+
+    lines = ["; MACHINE_MODE: LASER", "; GENERATOR: TraceCAM"]
+    if job.machine.material.strip():
+        lines.append(f"; MATERIAL: {job.machine.material.strip()}")
+    if peak_feed:
+        lines.extend((f"; WIDTH: {fmt(right - left)}", f"; HEIGHT: {fmt(top - bottom)}"))
+    if seconds:
+        lines.append(f"; ESTIMATED_TIME: {fmt(max(0.0001, seconds))}")
+    lines.append(f"; PASSES: {job.passes}")
+    if peak_feed:
+        lines.extend((f"; MAX_POWER: {fmt(peak_power / job.machine.max_power * 100)}",
+                      f"; SPEED: {fmt(peak_feed)}"))
+    return lines
+
+
+def upgrade_calibration_header(text: str, machine: Machine, passes: int) -> str:
+    """Add metadata to a saved TraceCAM calibration without replanning its paths."""
+    if not text.startswith("; TraceCAM calibration - "):
+        return text
+
+    # Old projects store the emitted program, not the original movement list.
+    # Only read TraceCAM's two calibration motion formats.
+    moves = []
+    for index, line in enumerate(text.splitlines()):
+        if index % 512 == 0:
+            checkpoint()
+        if line.startswith("G0 "):
+            match = re.fullmatch(r"G0 X([0-9.]+) Y([0-9.]+) S0", line)
+            if not match:
+                return text
+            moves.append(Travel(*map(float, match.groups())))
+        elif line.startswith("G1 "):
+            match = re.fullmatch(r"G1 X([0-9.]+) Y([0-9.]+) F([0-9.]+) S([0-9.]+)", line)
+            if not match:
+                return text
+            moves.append(Expose(*map(float, match.groups())))
+    if not moves:
+        return text
+    job = MotionJob(machine, tuple(moves), passes, 'calibration')
+    validate_moves(job)
+    return "\n".join(_laser_header(job)) + "\n" + text
+
+
+def gcode(job: Job | MotionJob) -> str:
     validate_moves(job)
     lines = [
+        *_laser_header(job),
         f"; TraceCAM {job.title} - coordinates in mm; feed in mm/min; power in raw S units",
         "; Requires GRBL 1.1, $32=1, $31=0 and $30 matching max_power",
         f"; max_power={fmt(job.machine.max_power)}; passes={job.passes}",

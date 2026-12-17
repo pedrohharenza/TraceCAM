@@ -25,8 +25,13 @@ class Machine:
     max_travel_y: float
     laser_spot_x: float
     laser_spot_y: float
+    material: str = ""
 
     def __post_init__(self):
+        # Keep user text on one comment line and exclude GRBL realtime bytes.
+        if (not isinstance(self.material, str) or len(self.material) > 64
+                or any(not ' ' <= char <= '~' or char in '!?~' for char in self.material)):
+            raise ValueError("material must be up to 64 printable ASCII characters without !, ? or ~")
         if self.controller != "grbl-1.1":
             raise ValueError("controller must be grbl-1.1; other controllers are not supported")
         if self.laser_mode not in ("M3", "M4"):

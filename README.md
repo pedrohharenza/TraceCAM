@@ -99,6 +99,42 @@ The CPU renderer partitions complex burn-footprint previews into adaptive vector
 
 Repeatedly viewed footprint tiles use a 64 MiB image cache per preview, with least-recently-used eviction. Images preserve the current zoom and display pixel alignment; one-off zoom resolutions and oversized tiles use vectors. Run `tools/profile_tiling.py --cache --platform windows` for a cache-on/cache-off comparison including panning and changing zoom.
 
+## Mainsail laser metadata
+
+TraceCAM adds a comment header to calibration, isolation and clearing G-code.
+The Mainsail laser dashboard reads the first 1,024 bytes. An example header
+for the calibration example with an optional material label follows.
+
+```gcode
+; MACHINE_MODE: LASER
+; GENERATOR: TraceCAM
+; MATERIAL: Coated PCB
+; WIDTH: 30
+; HEIGHT: 30
+; ESTIMATED_TIME: 326.8324
+; PASSES: 1
+; MAX_POWER: 30
+; SPEED: 900
+```
+
+Enter **Material (optional)** in the machine settings or set `machine.material`
+in the JSON configuration. Leave it blank to omit `MATERIAL`. This is a label
+only. It accepts up to 64 printable ASCII characters excluding `!`, `?` and `~`.
+
+`WIDTH` and `HEIGHT` measure the powered path centerlines in mm, excluding
+laser-off travel and spot diameter. `PASSES` is the configured repetition count.
+For varying settings, `SPEED` reports the highest engraving feed in mm/min and
+`MAX_POWER` reports the highest programmed S value as a percentage of
+`machine.max_power`. Actual output can vary during dynamic power operation.
+
+`ESTIMATED_TIME` sums the travel and engraving times in seconds across the
+exported moves, which already include every repetition. It assumes a start at
+G54 X0 Y0 and the custom Klipper laser parser's initial feed of 1,500 mm/min.
+Rapid moves use the last programmed feed in this estimate. Actual GRBL rapid
+speeds, starting position, acceleration, cornering and controller delays can
+change runtime. The header only describes the job. It does not change the
+GRBL command dialect or select a machine mode.
+
 ## Generate outline isolation
 
 After installing the `[gerber]` extra as described below:
@@ -206,6 +242,7 @@ Configuration fields:
 
 | Field | Meaning |
 | --- | --- |
+| `machine.material` | Optional material label for the Mainsail dashboard. |
 | `machine.width`, `machine.height` | Usable work area in mm, starting at G54 X0 Y0. |
 | `machine.max_travel_x`, `machine.max_travel_y` | Maximum positive X/Y travel in mm from the same G54 origin. The usable width/height cannot exceed these limits. |
 | `machine.laser_spot_x`, `machine.laser_spot_y` | Full X/Y diameters of the elliptical burn spot in mm (not radii), aligned with the machine axes. |

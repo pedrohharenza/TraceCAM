@@ -754,9 +754,11 @@ class DesktopTests(unittest.TestCase):
 
     def test_calibration_export_writes_only_gcode(self):
         self.window.apply_config({'machine': DEFAULTS['machine'], 'calibration': DEFAULTS['calibration']})
+        self.window.fields['machine', 'material'].setText('Coated PCB')
         self.window.start_generation('calibration')
         self.wait()
         expected = self.window.result['artifacts']['calibration.gcode']
+        self.assertIn('; MATERIAL: Coated PCB', expected)
         with tempfile.TemporaryDirectory() as folder:
             with patch('tracecam.ui.QFileDialog.getExistingDirectory', return_value=folder), \
                     patch('tracecam.ui.QInputDialog.getText', return_value=('calibration-code', True)):

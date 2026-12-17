@@ -8,7 +8,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from tracecam.cli import export_job, load_config
-from tracecam.core import Calibration, Expose, Machine, generate
+from tracecam.core import Calibration, Expose, Machine, MotionJob, Travel, generate
 from tracecam.export import gcode, svg
 
 
@@ -23,6 +23,32 @@ class CalibrationTests(unittest.TestCase):
 
     def job(self):
         return generate(self.machine, Calibration(**self.settings))
+
+    def test_mainsail_header_uses_exported_paths_and_all_travel(self):
+        machine = replace(self.machine, material="FR-4", max_power=800)
+        moves = (Travel(3, 4), Expose(6, 8, 300, 400), Travel(6, 10, 120),
+                 Expose(3, 6, 600, 200), Travel(9, 14))
+        text = gcode(MotionJob(machine, moves, 2))
+        # Travel and exposure times: 0.2 + 1 + 1 + 0.5 + 1 seconds.
+        header = text.splitlines()[:9]
+        self.assertEqual(header, [
+            "; MACHINE_MODE: LASER", "; GENERATOR: TraceCAM", "; MATERIAL: FR-4",
+            "; WIDTH: 3", "; HEIGHT: 6", "; ESTIMATED_TIME: 3.7",
+            "; PASSES: 2", "; MAX_POWER: 50", "; SPEED: 600",
+        ])
+        self.assertLess(len("\r\n".join(header).encode()), 1024)
+        self.assertIn("G1 X6 Y8 F300 S400", text)
+
+    def test_mainsail_calibration_header(self):
+        text = gcode(self.job())
+        self.assertTrue(text.startswith("; MACHINE_MODE: LASER\n; GENERATOR: TraceCAM\n"))
+        self.assertNotIn("; MATERIAL:", text)
+        self.assertIn("; PASSES: 2\n; MAX_POWER: 20\n; SPEED: 600\n", text)
+
+    def test_material_cannot_inject_commands(self):
+        for label in ("PCB\nG1 X1", "stop!", "a" * 65, None):
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "material"):
+                replace(self.machine, material=label)
 
     def test_grid_geometry_and_repeated_passes(self):
         job = self.job()

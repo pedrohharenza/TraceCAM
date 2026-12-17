@@ -12,7 +12,8 @@ from PySide6.QtGui import QPainterPath
 from shapely import from_wkb
 from shapely.geometry import MultiLineString
 
-from .core import Expose, MotionJob, Travel, validate_moves, path_exposures
+from .core import Expose, Machine, MotionJob, Travel, validate_moves, path_exposures
+from .export import upgrade_calibration_header
 from .cli import parse_isolation_config
 from .gerber import Copper
 from .isolation import Plan
@@ -211,6 +212,11 @@ def load_project(filename, gpu=False):
                         or not all(len(r) == 4 and all(type(v) in (int, float) and math.isfinite(v) for v in r)
                                    for r in result['regions'])):
                     raise ValueError('Invalid project result metadata')
+                artifacts = result['artifacts']
+                if 'calibration' in config and 'calibration.gcode' in artifacts:
+                    artifacts['calibration.gcode'] = upgrade_calibration_header(
+                        artifacts['calibration.gcode'], Machine(**config['machine']),
+                        config['calibration'].get('passes', 1))
                 result['layers'] = {name: read_path(archive.read(f'layers/{index}.path'))
                                     for index, name in enumerate(manifest['layers'])}
                 if manifest.get('exposure_preview'):
@@ -268,7 +274,6 @@ def load_project(filename, gpu=False):
                     if not gpu and 'Burn footprint' in result['layers'] and plan.footprint is not None:
                         result['footprint_tiles'] = footprint_tiles(plan.footprint, result['layers']['Burn footprint'])
                 if 'clearing' in manifest:
-                    from .core import Machine
                     from .ui import ClearingSnapshot, attach_clearing_snapshot
                     meta = manifest['clearing']
                     moves = []
