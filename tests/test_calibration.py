@@ -24,6 +24,18 @@ class CalibrationTests(unittest.TestCase):
     def job(self):
         return generate(self.machine, Calibration(**self.settings))
 
+    def test_modal_m4_preserves_process_changes_and_rearms_after_travel(self):
+        moves = (Travel(1, 1), Expose(2, 1, 300, 100), Expose(2, 2, 600, 200),
+                 Travel(1, 1, 900), Expose(1, 2, 300, 100))
+        job = MotionJob(self.machine, moves, 1)
+        lines = gcode(job).splitlines()
+        self.assertEqual(lines[lines.index('G92.1')+1:], [
+            'M5', 'G0 X1 Y1 S0', 'M4 S0', 'G1 X2 Y1 F300 S100',
+            'G1 X2 Y2 F600 S200', 'M5', 'G1 X1 Y1 F900 S0',
+            'M4 S0', 'G1 X1 Y2 F300 S100', 'M5', 'S0'])
+        m3 = replace(job, machine=replace(self.machine, laser_mode='M3'))
+        self.assertEqual(gcode(m3).splitlines().count('M3 S0'), 3)
+
     def test_mainsail_header_uses_exported_paths_and_all_travel(self):
         machine = replace(self.machine, material="FR-4", max_power=800)
         moves = (Travel(3, 4), Expose(6, 8, 300, 400), Travel(6, 10, 120),

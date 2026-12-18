@@ -183,7 +183,7 @@ The real reference board still triggers inaccessible-boundary diagnostics with t
 
 Contours that collapse when rounded to G-code precision (0.0001 mm) are skipped with a non-blocking warning. Their original locations remain marked in the Problems layer and diagnostic preview. The remaining valid paths can be exported; generation still fails if no usable paths remain.
 
-Isolation movement simplification uses `path_tolerance` (default **0.0005 mm**, also available in the UI). It removes unnecessary points before creating movements. The tolerance bounds the change from the previous rounded contour, not the accuracy of the imported artwork or the physical laser. Endpoint rounding is included in the error budget. Each simplified loop must remain closed and simple and pass copper-clearance, board-bounds, and deviation checks; failed attempts retry at smaller tolerances, then retain the original loop. All outputs, including the burn footprint, use the accepted paths. Set `path_tolerance` to **0** to reproduce the previous paths. Existing settings files that omit the field use the new default; saved settings record it explicitly.
+Isolation movement simplification uses `path_tolerance` (default **0.0005 mm**, also available in the UI). It removes unnecessary points before creating movements. This tolerance bounds the initial simplification of the rounded contour. The separate XY microstep setting below can allow additional deviation on short moves. Endpoint rounding is included in the error budget. Each simplified loop must remain closed and simple and pass copper-clearance, board-bounds, and deviation checks; failed attempts retry at smaller tolerances, then retain the original loop. All outputs, including the burn footprint, use the accepted paths. Set `path_tolerance` to **0** to disable both isolation simplification and microstep merging. Existing settings files that omit the field use the new default; saved settings record it explicitly.
 
 **Etching compensation (mm per side)** (`etching_compensation`, default **0**) expands protected copper before calculating isolation paths and laser-spot clearance. For example, 0.02 mm makes a straight 0.30 mm track approximately 0.34 mm wide before etching to allow for lateral copper loss. The offset is equal in all directions even with an elliptical laser spot; contour spacing and repetitions stay unchanged. Holes and gaps shrink, and TraceCAM warns if compensation joins separate copper areas or closes cutouts. Board and burn-footprint limits still apply. The generated Copper preview shows the compensated area; imported artwork stays unchanged. Use test etches to choose the amount. Older settings keep zero compensation, and saved settings/reports include the value.
 
@@ -238,6 +238,16 @@ Copy and edit `examples/calibration.json` for your machine before running its ge
 
 The GRBL profile requires laser mode `$32=1`, minimum spindle value `$31=0`, and maximum spindle value `$30` matching `max_power`. The generator does not change firmware settings or send commands to a machine. It emits millimeters, absolute positions, feed per minute, and G54 coordinates, and clears temporary G92 offsets. Set G54 zero at the lower-left of the configured usable area. `width` and `height` describe positive usable work coordinates, not machine-coordinate limits. Existing tool-length offsets must be cleared before use. No homing, Z movement, or return-to-origin move is generated.
 
+### Continuous engraving and XY microsteps
+
+Each uninterrupted dynamic burn starts with `M4 S0`. Every powered `G1` still carries its own feed and power. Travel turns the laser off with `M5`, so the next burn starts with a fresh `M4 S0`. Constant-power `M3` retains its per-move command sequence. For the Klipper fork, continuous motion also depends on the controller configuration.
+
+Set **XY microstep** (`machine.xy_step`) to the distance of one microstep on a Cartesian machine with equal X and Y resolution. The default is **0.0125 mm** (80 steps/mm), including for settings that omit this value. Set it to **0** to disable merging. Regenerate saved paths to apply these changes. Existing exported files are unchanged.
+
+TraceCAM checks the rounded coordinates on each axis. If both components are shorter than one step, it tries to join adjacent segments within the same burn. It keeps endpoints and travel boundaries, then calculates directional feed, power, heat estimates and previews from the resulting moves. Single calibration strokes and separate hatch lines cannot be joined across travel.
+
+For isolation, when ordinary simplification leaves short moves, the planner can allow up to half a microstep of total deviation from the original rounded contour (0.00625 mm at the default step). It rechecks loop closure, copper clearance and board limits. Clearing outlines use the same half-step limit and check the elliptical footprint against the opening, including holes. Inward shortcuts also respect the 0.001 mm hatch coverage tolerance. If a safe merge cannot be found, TraceCAM keeps the remaining short moves and warns during isolation or clearing generation. Review warnings before running a file. Controllers with a minimum step requirement may reject those moves.
+
 Configuration fields:
 
 | Field | Meaning |
@@ -246,6 +256,7 @@ Configuration fields:
 | `machine.width`, `machine.height` | Usable work area in mm, starting at G54 X0 Y0. |
 | `machine.max_travel_x`, `machine.max_travel_y` | Maximum positive X/Y travel in mm from the same G54 origin. The usable width/height cannot exceed these limits. |
 | `machine.laser_spot_x`, `machine.laser_spot_y` | Full X/Y diameters of the elliptical burn spot in mm (not radii), aligned with the machine axes. |
+| `machine.xy_step` | XY microstep distance in mm for isolation and clearing. Default 0.0125, or 0 to disable. |
 | `machine.max_power` | Maximum raw S value, matching GRBL `$30`. |
 | `calibration.speeds` | Row feed rates in mm/min. |
 | `calibration.powers` | Column powers in raw S units, not percentages. |

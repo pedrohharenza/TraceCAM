@@ -384,6 +384,7 @@ class IsolationTests(unittest.TestCase):
 
     def test_movement_simplification_preserves_loops_clearance_and_error_budget(self):
         from shapely import hausdorff_distance
+        self.machine = replace(self.machine, xy_step=0)  # Test the independent path tolerance.
         geometry = box(5, 5, 15, 15).difference(Point(10, 10).buffer(2, quad_segs=128))
         original = self.plan(geometry, contour_count=3, path_tolerance=0)
         optimized = self.plan(geometry, contour_count=3, path_tolerance=.0005)
@@ -396,6 +397,47 @@ class IsolationTests(unittest.TestCase):
         self.assertEqual(optimized.footprint.intersection(geometry).area, 0)
         self.assertTrue(optimized.board.covers(optimized.footprint))
         self.assertEqual(optimized.job, self.plan(geometry, contour_count=3).job)
+
+    def test_microstep_merging_keeps_loops_and_limits_deviation(self):
+        from shapely import hausdorff_distance
+        from tracecam.microsteps import short_count
+        original = self.plan(path_tolerance=0)
+        merged = self.plan(passes=2, power_x=100, power_y=300)
+        self.assertFalse(merged.issues)
+        self.assertFalse(merged.warnings)
+        self.assertLess(len(merged.job.moves), len(original.job.moves))
+        self.assertEqual(len(merged.paths), len(original.paths))
+        for before, after in zip(original.paths, merged.paths):
+            self.assertTrue(after.is_ring)
+            self.assertEqual(before.coords[0], after.coords[0])
+            self.assertFalse(short_count(list(after.coords), self.machine.xy_step))
+            self.assertLessEqual(hausdorff_distance(before, after, densify=.1), self.machine.xy_step/2)
+        self.assertTrue(merged.board.covers(merged.footprint))
+        self.assertTrue(merged.footprint.disjoint(merged.copper))
+        self.assertEqual(gcode(merged.job).splitlines().count('M4 S0'), 2)
+
+    def test_unmergeable_ring_is_preserved_with_warning(self):
+        from tracecam.isolation import _step_checked_path
+        from shapely import STRtree
+        import numpy as np
+        coords = np.array([[1., 1.], [1.004, 1.], [1.002, 1.003], [1., 1.]])
+        checked, remaining = _step_checked_path(coords, .0125, .0005, .1, .05,
+                                                 STRtree([]), 1., box(0, 0, 5, 5))
+        self.assertEqual(checked[0].tolist(), coords.tolist())
+        self.assertEqual(remaining, 3)
+        self.assertTrue(any('microstep' in w for w in self.plan(path_tolerance=0).warnings))
+
+    def test_step_uses_axis_distance_and_preserves_endpoints(self):
+        from tracecam.microsteps import merge_short, short_count
+        points = [(0, 0), (.01, .01), (.02, .02), (.024, .024)]
+        self.assertEqual(short_count(points, .0125), 3)
+        self.assertEqual(merge_short(points, .0125, .00625), [points[0], points[-1]])
+        self.assertEqual(merge_short(points, 0, 0), points)
+        corner = [(0, 0), (.011, 0), (.011, .011)]
+        self.assertEqual(merge_short(corner, .0125, .00625), corner)
+        for invalid in (-1, math.nan, math.inf, True):
+            with self.assertRaises(ValueError):
+                replace(self.machine, xy_step=invalid)
 
     def test_simplification_falls_back_when_rounded_candidate_is_unsafe(self):
         from unittest.mock import patch
@@ -440,11 +482,12 @@ class IsolationTests(unittest.TestCase):
                 self.assertEqual(lines[index-1], 'M5')
                 self.assertIn('S0', line)
             if line.startswith('G1 '):
-                self.assertEqual(lines[index-1], 'M4 S0')
+                self.assertTrue(lines[index-1] == 'M4 S0' or lines[index-1].startswith('G1 '))
                 self.assertIn('F600 S200', line)
         for line, move in zip(motion, plan.job.moves):
             parts = dict((p[0], float(p[1:])) for p in line.split()[1:])
             self.assertEqual((parts['X'], parts['Y']), (move.x, move.y))
+        self.assertEqual(lines.count('M4 S0'), len(plan.paths))
         self.assertEqual(lines[-2:], ['M5', 'S0'])
         m3 = replace(plan.job, machine=replace(self.machine, laser_mode='M3'))
         self.assertIn('M3 S0\nG1', gcode(m3))

@@ -89,13 +89,19 @@ def gcode(job: Job | MotionJob) -> str:
         "; Initial travel starts at the machine's current position (not shown in preview).",
         "M5", "S0", "G21", "G90", "G94", "G17", "G54", "G92.1",
     ]
+    dynamic_active = False
     for index, move in enumerate(job.moves):
         if index % 512 == 0:
             checkpoint()
         xy = f"X{fmt(move.x)} Y{fmt(move.y)}"
         if isinstance(move, Expose):
-            lines.extend((f"{job.machine.laser_mode} S0", f"G1 {xy} F{fmt(move.feed)} S{fmt(move.power)}"))
+            # Repeating M4 S0 drains Klipper's lookahead between powered moves.
+            if not dynamic_active:
+                lines.append(f"{job.machine.laser_mode} S0")
+                dynamic_active = job.machine.laser_mode == "M4"
+            lines.append(f"G1 {xy} F{fmt(move.feed)} S{fmt(move.power)}")
         else:
+            dynamic_active = False
             motion = f"G0 {xy} S0" if move.feed is None else f"G1 {xy} F{fmt(move.feed)} S0"
             lines.extend(("M5", motion))
     lines.extend(("M5", "S0"))
