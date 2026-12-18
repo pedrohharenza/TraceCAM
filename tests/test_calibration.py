@@ -121,6 +121,34 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(sum(line.startswith(('G0 ', 'G1 ')) for line in text.splitlines()), len(job.moves))
         self.assertEqual(len(ET.fromstring(svg(job)).findall('.//{http://www.w3.org/2000/svg}line')), len(job.moves)-1)
 
+    def test_label_font_size_scales_strokes_and_layout(self):
+        settings = Calibration(**self.settings, font_size=3)
+        self.assertEqual(generate(self.machine, settings).moves, self.job().moves)
+        labeled = replace(settings, burn_labels=True)
+        job = generate(self.machine, labeled)
+        # Two lines of 3 mm letters, with baselines 4.5 mm apart.
+        self.assertAlmostEqual(job.moves[24].y, 10 + 11 + 4.5 + 3)
+        self.assertAlmostEqual(job.moves[25].x - job.moves[24].x, 1.8)
+        self.assertAlmostEqual(job.samples[1].x, 10 + 3.3 * 3 + 3)
+        self.assertAlmostEqual(job.samples[2].y, 10 + 11 + 4.5 + 3 + 3)
+        with self.assertRaisesRegex(ValueError, 'pattern exceeds work area'):
+            generate(replace(self.machine, width=32), labeled)
+        with self.assertRaisesRegex(ValueError, 'font_size'):
+            replace(settings, font_size=0)
+
+    def test_label_gap_from_square_and_test_line_clearance(self):
+        settings = Calibration(**(self.settings | dict(
+            speeds=[300], powers=[100], square_size=1, hatch_spacing=.1,
+            passes=1, vertical_test_lines=False, font_size=.4, label_gap_y=.2)))
+        for gap, line_y in ((3, 14), (.5, 12.7)):
+            plain = replace(settings, gap=gap)
+            offset = len(generate(self.machine, plain).moves)
+            job = generate(self.machine, replace(plain, burn_labels=True))
+            self.assertAlmostEqual(min(m.y for m in job.moves[offset:]), 11.2)
+            self.assertAlmostEqual(job.moves[offset-1].y, line_y)
+        with self.assertRaisesRegex(ValueError, 'label_gap_y'):
+            replace(settings, label_gap_y=-.1)
+
     def test_label_decimal_values_and_bounds(self):
         from tracecam.lettering import label_text
         self.assertEqual(label_text(123.45, 678.9), ('S123.45', 'F678.9'))

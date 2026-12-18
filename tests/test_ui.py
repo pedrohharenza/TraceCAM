@@ -675,7 +675,8 @@ class DesktopTests(unittest.TestCase):
                   'calibration': dict(DEFAULTS['calibration'], hatch_angle=45, alternate_hatch=False,
                                       speeds_x=[300, 600, 900], speeds_y=[400, 700, 1000],
                                       powers_x=[100, 200, 300], powers_y=[150, 250, 350],
-                                      horizontal_test_lines=False, vertical_test_lines=True, burn_labels=True)}
+                                      horizontal_test_lines=False, vertical_test_lines=True,
+                                      burn_labels=True, font_size=2.5, label_gap_y=.2)}
         self.window.apply_config(config)
         self.assertEqual(self.window.config()['calibration']['hatch_angle'], 45)
         self.assertFalse(self.window.fields['calibration', 'alternate_hatch'].isChecked())
@@ -687,6 +688,10 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(saved['calibration']['horizontal_test_lines'])
         self.assertTrue(saved['calibration']['vertical_test_lines'])
         self.assertTrue(saved['calibration']['burn_labels'])
+        self.assertEqual(saved['calibration']['font_size'], 2.5)
+        self.assertEqual(saved['calibration']['label_gap_y'], .2)
+        self.window.fields['calibration', 'label_gap_y'].clear()
+        self.assertIsNone(self.window.config()['calibration']['label_gap_y'])
         self.assertEqual(saved['calibration']['speeds_y'], [400, 700, 1000])
         self.assertEqual(saved['calibration']['powers_x'], [100, 200, 300])
         self.assertTrue(self.window.fields['calibration', 'burn_labels'].isChecked())
@@ -716,6 +721,14 @@ class DesktopTests(unittest.TestCase):
         self.wait()
         self.assertTrue(self.window.export_button.isEnabled())
         self.assertIn('calibration.gcode', self.window.result['artifacts'])
+        numbers = self.window.view.layers['Order numbers']
+        self.assertTrue(numbers.isVisible())
+        check = self.window.checks['Order numbers']
+        check.setChecked(False)
+        self.assertFalse(numbers.isVisible())
+        self.assertTrue(self.window.export_button.isEnabled())
+        check.setChecked(True)
+        self.assertTrue(numbers.isVisible())
 
     def test_diagnostic_export_omits_gcode_and_reports_it(self):
         self.window.start_generation('isolation')
