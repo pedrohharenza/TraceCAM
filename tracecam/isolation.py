@@ -17,6 +17,7 @@ from shapely import STRtree, distance, simplify, get_num_coordinates, get_coordi
 
 from .core import Expose, MotionJob, Travel, number, validate_moves, path_exposures, validate_directional_power, validate_directional_feed
 from .gerber import TOLERANCE
+from .microsteps import merge_short, short_count, short_warning
 from .spacing import validate_overlap, spot_spacing
 
 RESOLUTION = 64
@@ -174,6 +175,36 @@ def _optimized_path(coords, tolerance, rx, ry, copper_index, clearance, board):
                 if checked[1].is_ring and not checked[3] and not checked[4]:
                     return checked
     return _checked_path(coords, rx, ry, copper_index, clearance, board)
+
+
+def _step_checked_path(coords, step, tolerance, rx, ry, copper_index, clearance, board):
+    checks = rx, ry, copper_index, clearance, board
+    baseline = _optimized_path(coords, tolerance, *checks)
+    if not step:
+        return baseline, 0
+    points = baseline[0].tolist()
+    count = short_count(points, step)
+    if not count or not tolerance or not baseline[1].is_ring:
+        return baseline, count
+    # Reserve the existing simplifier's entire allowance. If it has already
+    # spent half a step, search directly on the original rounded vertices.
+    budget = step/2
+    if baseline[0] is not coords:
+        if tolerance < budget:
+            budget -= tolerance
+        else:
+            points = coords.tolist()
+    for limit in (budget, budget/2, budget/4, min(budget/8, TOLERANCE)):
+        candidate = merge_short(points, step, limit)
+        remaining = short_count(candidate, step)
+        if remaining >= count:
+            break
+        if len(candidate) < 4:
+            continue
+        checked = _checked_path(np.asarray(candidate), *checks)
+        if checked[1].is_ring and not checked[3] and not checked[4]:
+            return checked, remaining
+    return baseline, count
 
 
 def _validate_generated_paths(job, paths, feed, power):
@@ -337,6 +368,7 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
     paths, normalized_paths, first_paths, moves = [], [], [], []
     issues = []
     collapsed_rings = []
+    short_moves = 0
     if s.overlap_percent is None:
         contours = _contours(first_world, lanes, s.contour_offset)
     else:
@@ -358,8 +390,10 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
             if len(coords) < 4:
                 collapsed_rings.append(LineString(ring.coords))
                 continue
-            coords, line, norm_line, copper_bad, bounds_bad = _optimized_path(
-                coords, s.path_tolerance, rx, ry, copper_index, clearance, board)
+            checked, remaining = _step_checked_path(
+                coords, machine.xy_step, s.path_tolerance, rx, ry, copper_index, clearance, board)
+            coords, line, norm_line, copper_bad, bounds_bad = checked
+            short_moves += remaining
             if copper_bad:
                 issues.append('A rounded path is too close to protected copper.')
             # Exact bounds for a segment swept with an axis-aligned ellipse.
@@ -395,6 +429,8 @@ def generate_isolation(copper, machine, settings, on_progress=None, *, include_f
     warnings = ()
     if not inaccessible.is_empty or topology_changed:
         warnings = ('Some copper boundaries cannot be isolated with this spot size (narrow gaps or internal cutouts). Use a smaller measured spot or revise the artwork.',)
+    if short_moves:
+        warnings += (short_warning(short_moves, machine.xy_step),)
     if compensation_changed_topology:
         warnings += ('Etching compensation joined separate copper areas or closed internal cutouts. '
                      'Reduce compensation if these gaps must remain open.',)

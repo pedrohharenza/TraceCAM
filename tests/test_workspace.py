@@ -117,6 +117,22 @@ class WorkspaceTests(unittest.TestCase):
             self.assertGreater(footprint.intersection(box(12, 10, 12.4, 10.4)).area, .1)
             self.assertTrue(any(isinstance(m, Expose) for m in job.moves))
 
+    def test_microstep_merging_respects_opening_holes_and_travel(self):
+        geometry = box(5, 5, 8, 8).difference(box(6, 6, 7, 7))
+        artwork = replace(self.sources[1].artwork, geometry=geometry)
+        settings = replace(self.settings, hatch_spacing=.2)
+        original, _, _, _ = generate_mask(artwork, replace(self.machine, xy_step=0), settings)
+        job, _, footprint, warnings = generate_mask(artwork, self.machine, settings)
+        self.assertLess(len(job.moves), len(original.moves))
+        self.assertEqual(sum(isinstance(m, Travel) for m in job.moves),
+                         sum(isinstance(m, Travel) for m in original.moves))
+        self.assertTrue(geometry.covers(footprint))
+        self.assertFalse(any('microstep' in w for w in warnings))
+        for previous, move in zip(job.moves, job.moves[1:]):
+            if isinstance(move, Expose):
+                self.assertGreaterEqual(max(abs(move.x-previous.x), abs(move.y-previous.y)),
+                                        self.machine.xy_step)
+
     def test_material_polarity_requires_board_profile(self):
         artwork = replace(self.sources[1].artwork, geometry=box(5, 5, 10, 10).difference(box(6, 6, 7, 7)),
                           file_polarity='Positive')
@@ -198,15 +214,18 @@ class WorkspaceTests(unittest.TestCase):
                         lines = gcode(job).splitlines()
                         motions = [(i, line) for i, line in enumerate(lines) if line.startswith(('G0 ', 'G1 '))]
                         self.assertEqual(len(motions), len(job.moves))
+                        if mode == 'M4':
+                            self.assertEqual(lines.count('M4 S0'), 1)
+                            self.assertEqual(lines.count('M5'), 1)
                         for move, (i, line) in zip(job.moves, motions):
+                            if mode == 'M3':
+                                self.assertEqual(lines[i-1], 'M5' if isinstance(move, Travel) else 'M3 S0')
                             if isinstance(move, Travel):
-                                self.assertEqual(lines[i-1], 'M5')
                                 self.assertTrue(line.endswith(' S0'))
                                 self.assertTrue(line.startswith('G0 ' if move.feed is None else 'G1 '))
                                 if move.feed is not None:
                                     self.assertIn(' F123.5 ', line)
                             else:
-                                self.assertEqual(lines[i-1], f'{mode} S0')
                                 self.assertIn(f' F{fmt(move.feed)} S{fmt(move.power)}', line)
 
     def test_cooling_speed_validation_and_legacy_default(self):

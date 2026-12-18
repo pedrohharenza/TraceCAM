@@ -13,6 +13,7 @@ from shapely.errors import GEOSException
 
 from .core import MotionJob, Travel, Expose, number, validate_moves, path_exposures, validate_directional_power, validate_directional_feed
 from .gerber import load_copper, TOLERANCE
+from .microsteps import merge_short, short_count, short_warning
 
 
 @dataclass(frozen=True)
@@ -165,6 +166,37 @@ class ClearingGroup:
     outlines: tuple
 
 
+def _rounded_points(path):
+    coords = []
+    for x, y in path.coords:
+        point = round(x, 4), round(y, 4)
+        if not coords or point != coords[-1]:
+            coords.append(point)
+    return coords
+
+
+def _merged_outline(path, opening, region, rx, ry, step):
+    points = _rounded_points(path)
+    for limit in (step/2, min(step/2, TOLERANCE)):
+        candidate = merge_short(points, step, limit)
+        if len(candidate) >= len(points):
+            return path
+        if len(candidate) < 4:
+            continue
+        line = LineString(candidate)
+        # Inward shortcuts can uncover the pad edge. Retain the existing
+        # hatch coverage tolerance even when a larger step would allow more.
+        if not line.is_ring or region.buffer(-TOLERANCE).intersects(line):
+            continue
+        # The normalized centerline must fit one full spot radius inside the
+        # opening, including along the boundary of any hole.
+        safe = scale(opening, xfact=1/rx, yfact=1/ry, origin=(0, 0))
+        center = scale(line, xfact=1/rx, yfact=1/ry, origin=(0, 0))
+        if safe.covers(center) and safe.boundary.distance(center) >= 1:
+            return line
+    return path
+
+
 def generate_mask(artwork, machine, settings, profile=None, on_progress=None, *, inverted=None, include_footprint=True):
     """Clear openings with spot-compensated hatch lines and optional perimeter."""
     progress = on_progress or (lambda value, stage: None)
@@ -217,6 +249,10 @@ def generate_mask(artwork, machine, settings, profile=None, on_progress=None, *,
         progress(20 + int(40 * group_index / len(regions)),
                  f'Filling area {group_index + 1} of {len(regions)}')
         outlines = tuple(line_parts(region.boundary)) if settings.finish_outline else ()
+        # Hatch endpoints depend on the area swept by the final outlines.
+        if machine.xy_step:
+            outlines = tuple(_merged_outline(path, opening_parts[opening_index], region, rx, ry,
+                                             machine.xy_step) for path in outlines)
         fill = clearing_fill(region, outlines, settings, rx, ry)
         if not fill:
             alternate = replace(settings, hatch_angle=(settings.hatch_angle + 90) % 360)
@@ -229,6 +265,7 @@ def generate_mask(artwork, machine, settings, profile=None, on_progress=None, *,
                                    fill, outlines))
     moves = []
     heat_reports = []
+    short_moves = 0
     blocks = []
     from .thermal import adapt_opening
     for group in groups:
@@ -237,13 +274,10 @@ def generate_mask(artwork, machine, settings, profile=None, on_progress=None, *,
         first_path = True
         for path_index, path in enumerate((*group.fill, *group.outlines)):
             checkpoint()
-            coords = []
-            for x, y in path.coords:
-                point = round(x, 4), round(y, 4)
-                if not coords or point != coords[-1]:
-                    coords.append(point)
+            coords = _rounded_points(path)
             if len(coords) < 2:
                 continue
+            short_moves += short_count(coords, machine.xy_step)
             if path_index >= len(group.fill) and not first_path:
                 coords = outline_start_after(coords, (moves[-1].x, moves[-1].y))
             for _ in range(settings.passes):
@@ -268,6 +302,8 @@ def generate_mask(artwork, machine, settings, profile=None, on_progress=None, *,
     job = MotionJob(machine, tuple(moves), settings.passes, title, tuple(heat_reports), travel_report)
     validate_moves(job)
     warnings = list(hatch_warnings)
+    if short_moves:
+        warnings.append(short_warning(short_moves, machine.xy_step))
     if settings.heat_adaptation:
         for report in heat_reports:
             if not report.target_met:

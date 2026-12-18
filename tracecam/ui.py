@@ -40,7 +40,7 @@ from .exposure import ExposurePreview, MODES as EXPOSURE_MODES, gradient_color
 DEFAULTS = {
     'machine': dict(controller='grbl-1.1', width=220, height=220, max_power=1000,
                     laser_mode='M4', max_travel_x=220, max_travel_y=220,
-                    laser_spot_x=0.02, laser_spot_y=0.01, material=''),
+                    laser_spot_x=0.02, laser_spot_y=0.01, xy_step=0.0125, material=''),
     'isolation': dict(board_x=4, board_y=4, board_width=26, board_height=36,
                       origin_x=5, origin_y=5, feed=600, feed_x=600, feed_y=600, power=200, power_x=200, power_y=200,
                       contour_count=2, contour_offset=0.005, overlap_percent=None, passes=1,
@@ -57,6 +57,7 @@ LABELS = {
     'width': 'Work width (mm)', 'height': 'Work height (mm)', 'max_power': 'Maximum S value',
     'max_travel_x': 'Maximum X travel (mm)', 'max_travel_y': 'Maximum Y travel (mm)',
     'material': 'Material (optional)',
+    'xy_step': 'XY microstep (mm; 0 disables)',
     'laser_spot_x': 'Spot X diameter (mm)', 'laser_spot_y': 'Spot Y diameter (mm)',
     'board_x': 'Board X (mm)', 'board_y': 'Board Y (mm)', 'board_width': 'Board width (mm)',
     'board_height': 'Board height (mm)', 'origin_x': 'Artwork origin X (mm)',
@@ -130,6 +131,10 @@ SETTING_DESCRIPTIONS = {
                        'On: burn one line forward, then the next backward. This usually shortens laser-off travel. '
                        'Off: burn every line in the direction set by Hatch angle, returning to the next start with the laser off.\n\n'
                        'This affects the filled calibration squares. The separate horizontal and vertical test lines stay unchanged.',
+    'xy_step': 'Enter the distance of one microstep on a Cartesian machine with equal X and Y step distances. '
+               'For 80 steps per mm, enter 0.0125. Set 0 to disable.\n\n'
+               'TraceCAM can merge short segments with up to half a microstep of deviation after clearance checks. '
+               'Review warnings for moves that remain shorter than one step on both axes.',
     'controller': 'Selects the type of controller that receives the exported movement commands. Currently, GRBL 1.1 is supported.\n\n'
                   'This tells TraceCAM how to write the output file. It does not connect to the machine or change its firmware.',
     'laser_mode': 'Chooses how the controller handles laser power during a burn.\n\n'
@@ -178,7 +183,7 @@ SETTING_DESCRIPTIONS = {
     'contour_offset': 'Sets the distance between neighboring isolation loops, in millimeters. Smaller spacing places the loops closer together.\n\n'
                       'This is an older spacing setting, used only when Line overlap is blank.',
     'path_tolerance': 'Allows TraceCAM to replace several tiny movement segments with a longer one, while keeping close to the original generated path.\n\n'
-                      'A larger value allows more simplification and fewer movement commands, but curves may look less smooth. The default 0.0005 mm allows up to 0.5 micrometers of change. Set 0 to disable it.\n\n'
+                      'A larger value allows more simplification and fewer movement commands, but curves may look less smooth. The default is 0.0005 mm. Short moves can use up to half an XY microstep when clearance allows. Set 0 to disable both optimizations for isolation.\n\n'
                       'TraceCAM keeps the original path if it cannot simplify it while preserving closed loops, copper clearance, and board limits. This setting does not change isolation width or physical machine accuracy.',
     'passes': 'Sets how many times the burn paths are repeated. A value of 1 burns each path once; 2 burns it twice.\n\n'
               'More repetitions can help remove coating left after the first burn, but add processing time and heat. They do not add lines or change the spacing between them.',
