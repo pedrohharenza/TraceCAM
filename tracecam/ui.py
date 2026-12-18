@@ -29,6 +29,7 @@ from shapely.ops import unary_union
 from .cli import build_isolation, isolation_artifacts, parse_isolation_config, publish_artifacts
 from .core import Calibration, Expose, Machine, MotionJob, Travel, generate, validate_moves
 from .export import gcode, svg
+from .lettering import HEIGHT as LABEL_HEIGHT
 from .gerber import load_copper
 from .isolation import with_burn_footprint
 from .workspace import SourceLayer, MaskSettings, aligned_layers, board_profile, generate_mask
@@ -40,17 +41,18 @@ from .exposure import ExposurePreview, MODES as EXPOSURE_MODES, gradient_color
 DEFAULTS = {
     'machine': dict(controller='grbl-1.1', width=220, height=220, max_power=1000,
                     laser_mode='M4', max_travel_x=220, max_travel_y=220,
-                    laser_spot_x=0.02, laser_spot_y=0.01, xy_step=0.0125, material=''),
+                    laser_spot_x=0.05, laser_spot_y=0.03, xy_step=0.0125, material=''),
     'isolation': dict(board_x=4, board_y=4, board_width=26, board_height=36,
                       origin_x=5, origin_y=5, feed=600, feed_x=600, feed_y=600, power=200, power_x=200, power_y=200,
                       contour_count=2, contour_offset=0.005, overlap_percent=None, passes=1,
                       path_tolerance=0.0005, etching_compensation=0),
-    'calibration': dict(speeds=[300, 600, 900], powers=[100, 200, 300], origin_x=10,
+    'calibration': dict(speeds=[300, 600, 900], powers=[100, 200, 300],
                         speeds_x=[300, 600, 900], speeds_y=[300, 600, 900],
                         powers_x=[100, 200, 300], powers_y=[100, 200, 300],
-                        origin_y=10, square_size=5, gap=3, hatch_spacing=0.1, overlap_percent=None,
+                        origin_x=10, origin_y=10, square_size=5, gap=3, hatch_spacing=0.1, overlap_percent=None,
                         hatch_angle=0, alternate_hatch=True, horizontal_test_lines=True,
-                        vertical_test_lines=True, burn_labels=False, passes=1),
+                        vertical_test_lines=True, burn_labels=False, font_size=LABEL_HEIGHT,
+                        label_gap_y=None, passes=1),
     'mask': {**asdict(MaskSettings()), 'power_x': 100, 'power_y': 100, 'feed_x': 600, 'feed_y': 600},
 }
 LABELS = {
@@ -80,6 +82,8 @@ LABELS = {
     'horizontal_test_lines': 'Burn horizontal test lines',
     'vertical_test_lines': 'Burn vertical test lines',
     'burn_labels': 'Burn power and speed labels',
+    'font_size': 'Label font size (mm)',
+    'label_gap_y': 'Label Y gap (mm)',
     'finish_outline': 'Burn outline after filling', 'interpretation': 'Clearing region',
     'travel_feed': 'Speed between burn lines (laser off, mm/min)',
     'optimize_travel': 'Optimize pad travel',
@@ -118,9 +122,14 @@ SETTING_DESCRIPTIONS = {
     'burn_labels': 'Burns power and speed text above each calibration sample. When both directions use the same settings, labels look like S200 and F600. '
                    'When they differ, four lines show SX, SY, FX, and FY: X is horizontal and Y is vertical. '
                    'S uses the controller power scale; F is in millimeters per minute.\n\n'
-                   'Letters are 1.5 mm tall. TraceCAM adds space between samples to keep labels separate from the squares and test lines, so the pattern may need more board space.\n\n'
+                   'TraceCAM adds space between samples to keep labels separate from the squares and test lines, so the pattern may need more board space.\n\n'
                    'Each label burns once after its square repetitions. Its strokes use that sample\'s horizontal and vertical power and speed. Very weak or strong test settings may make the text hard to read. '
                    'Turn this off to keep only the preview labels; no text will be burned.',
+    'label_gap_y': 'Distance from the top of each square to the bottom of the burned text. '
+                   'Try 0.2 mm for small letters. Leave blank for automatic spacing above the test lines. '
+                   'If a horizontal test line would overlap the text, it moves above the label.',
+    'font_size': 'Sets the height of burned power and speed labels in millimeters. The default is 1.5 mm. '
+                 'Larger letters also increase the width and line spacing. Applies only when label burning is on.',
     'horizontal_test_lines': 'Adds a separate horizontal test line above each calibration square, using that sample\'s speed and power.\n\n'
                              'Turn it on to compare a single horizontal burn with the filled square. Turn it off to skip this line and its travel moves. '
                              'The fill lines inside the square and the separate vertical test line are controlled independently. Sample positions stay the same.',
@@ -1427,7 +1436,7 @@ class BoardView(QGraphicsView):
 
     def set_layer_order(self, names):
         self.layer_order = list(names)
-        order = list(dict.fromkeys(self.layer_order + list(reversed(self.layers))))
+        order = list(dict.fromkeys(['Order numbers'] + self.layer_order + list(reversed(self.layers))))
         for index, name in enumerate(order):
             if name in self.layers:
                 self.layers[name].setZValue(len(order)-index)
@@ -1479,12 +1488,17 @@ class BoardView(QGraphicsView):
                 item.setOpacity(.8)
             item.setVisible(visible.get(name, True))
             self.layers[name] = item
+        if result.get('samples'):
+            numbers = QGraphicsItemGroup()
+            self.scene().addItem(numbers)
+            for index, x, y in result['samples']:
+                label = self.scene().addSimpleText(f'#{index}')
+                label.setPos(x, -y)
+                label.setScale(.12)
+                numbers.addToGroup(label)
+            numbers.setVisible(visible.get('Order numbers', True))
+            self.layers['Order numbers'] = numbers
         self.set_layer_order(self.layer_order)
-        for index, x, y in result.get('samples', []):
-            label = self.scene().addSimpleText(f'#{index}')
-            label.setZValue(len(self.layers) + len(self.layer_order) + 1)
-            label.setPos(x, -y)
-            label.setScale(.12)
         bounds = self.scene().itemsBoundingRect().adjusted(-5, -5, 5, 5)
         self.scene().setSceneRect(bounds)
         self.setSceneRect(bounds)
@@ -1707,6 +1721,8 @@ class MainWindow(QMainWindow):
                     field = QLineEdit('' if value is None else ', '.join(map(str, value)) if isinstance(value, list) else str(value))
                     field.textChanged.connect(self.settings_edited)
                 self.fields[section, key] = field
+                if key == 'label_gap_y':
+                    field.setPlaceholderText('Auto')
                 if key in ('hatch_spacing', 'contour_offset') or (section == 'calibration' and key in ('speeds', 'powers')):
                     # Retain original spacing for old projects and sessions;
                     # only overlap is presented for new edits.
@@ -1851,7 +1867,12 @@ class MainWindow(QMainWindow):
         self.layer_list = layer_list
         layer_list.setContentsMargins(4, 4, 4, 4)
         layer_list.setSpacing(2)
-        self.checks = {}
+        order_numbers = QCheckBox('Show order numbers')
+        order_numbers.setToolTip('Show sample numbers in the calibration preview. This does not change the laser paths.')
+        order_numbers.setChecked(True)
+        order_numbers.toggled.connect(lambda checked: self.toggle_layer('Order numbers', checked))
+        self.settings_panels['calibration'].layout().addRow(order_numbers)
+        self.checks = {'Order numbers': order_numbers}
         self.source_checks = {}
         self.source_rows = []
         self.layer_rows = {}

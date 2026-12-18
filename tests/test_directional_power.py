@@ -1,5 +1,6 @@
 """Direction-dependent power across generation, cache, export and persistence."""
 import copy
+import math
 import os
 import tempfile
 import unittest
@@ -79,10 +80,16 @@ class DirectionalPowerTests(unittest.TestCase):
             settings = MaskSettings(power_x=100, power_y=200, hatch_angle=angle,
                                     hatch_spacing=.1, finish_outline=False, feed_x=900, feed_y=300)
             job, *_ = generate_mask(artwork, machine, settings, inverted=False, include_footprint=False)
-            for move in job.moves:
+            for start, move in zip(job.moves, job.moves[1:]):
                 if isinstance(move, Expose):
-                    self.assertAlmostEqual(move.power, expected, delta=.1)
-                    self.assertAlmostEqual(move.feed, 1500-expected*6, delta=.6)
+                    # Rounding short diagonals to four decimals can shift their angle.
+                    target = expected
+                    if angle == 45:
+                        dx, dy = abs(move.x-start.x), abs(move.y-start.y)
+                        self.assertAlmostEqual(dx, dy, delta=.000101)
+                        target = 100 + 100 * math.degrees(math.atan2(dy, dx)) / 90
+                    self.assertAlmostEqual(move.power, target, delta=.1)
+                    self.assertAlmostEqual(move.feed, 1500-target*6, delta=.6)
             settings = replace(settings, finish_outline=True)
             job, *_ = generate_mask(artwork, machine, settings, inverted=False, include_footprint=False)
             powers = {m.power for m in job.moves if isinstance(m, Expose)}

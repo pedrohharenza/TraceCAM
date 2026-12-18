@@ -67,9 +67,14 @@ class Calibration:
     speeds_y: list[float] | None = None
     powers_x: list[float] | None = None
     powers_y: list[float] | None = None
+    font_size: float = LABEL_HEIGHT
+    label_gap_y: float | None = None
 
     def __post_init__(self):
         validate_overlap(self.overlap_percent)
+        number('font_size', self.font_size, minimum=.001)
+        if self.label_gap_y is not None:
+            number('label_gap_y', self.label_gap_y)
         if type(self.hatch_angle) not in (int, float) or not math.isfinite(self.hatch_angle):
             raise ValueError('hatch_angle must be a finite number')
         for name in ('alternate_hatch', 'horizontal_test_lines', 'vertical_test_lines', 'burn_labels'):
@@ -240,16 +245,25 @@ def generate(machine: Machine, settings: Calibration) -> Job:
     size, gap = settings.square_size, settings.gap
     pitch_x = pitch_y = size + 2 * gap
     extent_x = size + (gap if settings.vertical_test_lines else 0)
-    extent_y = size + (gap if settings.horizontal_test_lines else 0)
+    test_line_y = size + gap
+    extent_y = test_line_y if settings.horizontal_test_lines else size
     if settings.burn_labels:
         labels = [label_text(px, fx, py, fy) for px, py in powers for fx, fy in feeds]
-        label_width = max(text_width(text) for lines in labels for text in lines)
+        line_pitch = settings.font_size * (LINE_PITCH / LABEL_HEIGHT)
+        label_width = max(text_width(text, settings.font_size) for lines in labels for text in lines)
         label_lines = max(map(len, labels))
-        label_bottom = extent_y + max(gap, machine.laser_spot_y + .25)
+        clearance = max(gap, machine.laser_spot_y + .25)
+        label_bottom = (extent_y + clearance if settings.label_gap_y is None
+                        else size + settings.label_gap_y)
+        label_top = label_bottom + (label_lines-1)*line_pitch + settings.font_size
+        if (settings.horizontal_test_lines and
+                label_bottom - machine.laser_spot_y < test_line_y < label_top + machine.laser_spot_y):
+            test_line_y = label_top + clearance
+            extent_y = test_line_y
         extent_x = max(extent_x, label_width)
-        extent_y = label_bottom + (label_lines-1)*LINE_PITCH + LABEL_HEIGHT
+        extent_y = max(extent_y, label_top)
         pitch_x = max(pitch_x, extent_x + max(gap, machine.laser_spot_x + .25))
-        pitch_y = max(pitch_y, extent_y + max(gap, machine.laser_spot_y + .25))
+        pitch_y = max(pitch_y, extent_y + clearance)
     right = settings.origin_x + (len(powers)-1)*pitch_x + extent_x
     top = settings.origin_y + (len(feeds)-1)*pitch_y + extent_y
     if right > machine.width or top > machine.height:
@@ -278,7 +292,7 @@ def generate(machine: Machine, settings: Calibration) -> Job:
                         size, spacing, settings.hatch_angle, settings.alternate_hatch):
                     burn((x+x0, y+y0), (x+x1, y+y1))
                 if settings.horizontal_test_lines:
-                    burn((x, y + size + gap), (x + size, y + size + gap))
+                    burn((x, y + test_line_y), (x + size, y + test_line_y))
                 if settings.vertical_test_lines:
                     burn((x + size + gap, y), (x + size + gap, y + size))
             if settings.burn_labels:
@@ -286,7 +300,8 @@ def generate(machine: Machine, settings: Calibration) -> Job:
                 # move before each stroke, using the sample's axis settings.
                 texts = label_text(px, fx, py, fy)
                 for line, text in enumerate(texts):
-                    for start, end in strokes(text, x, y + label_bottom + (len(texts)-1-line)*LINE_PITCH):
+                    baseline = y + label_bottom + (len(texts)-1-line)*line_pitch
+                    for start, end in strokes(text, x, baseline, settings.font_size):
                         burn(start, end)
     job = Job(machine, settings, tuple(moves), tuple(samples))
     validate_moves(job)

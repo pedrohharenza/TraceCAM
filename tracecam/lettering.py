@@ -26,12 +26,12 @@ def label_text(power, feed, power_y=None, feed_y=None):
     return 'S' + formatted(power), 'F' + formatted(feed)
 
 
-def text_width(text):
-    return ((len(text)-1)*.9 + .6) * HEIGHT
+def text_width(text, height=HEIGHT):
+    return ((len(text)-1)*.9 + .6) * height
 
 
-def strokes(text, x, y):
+def strokes(text, x, y, height=HEIGHT):
     for index, character in enumerate(text):
         for segment in _GLYPHS[character]:
-            yield tuple((x + (index*.9 + px)*HEIGHT, y + py*HEIGHT)
+            yield tuple((x + (index*.9 + px)*height, y + py*height)
                         for px, py in _SEGMENTS[segment])
