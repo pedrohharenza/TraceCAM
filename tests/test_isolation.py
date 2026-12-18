@@ -414,7 +414,7 @@ class IsolationTests(unittest.TestCase):
             self.assertLessEqual(hausdorff_distance(before, after, densify=.1), self.machine.xy_step/2)
         self.assertTrue(merged.board.covers(merged.footprint))
         self.assertTrue(merged.footprint.disjoint(merged.copper))
-        self.assertEqual(gcode(merged.job).splitlines().count('M4 S0'), 2)
+        self.assertEqual(gcode(merged.job).splitlines().count('M4 S0'), 1)
 
     def test_unmergeable_ring_is_preserved_with_warning(self):
         from tracecam.isolation import _step_checked_path
@@ -477,17 +477,15 @@ class IsolationTests(unittest.TestCase):
         lines = gcode(plan.job).splitlines()
         motion = [line for line in lines if line.startswith(('G0 ', 'G1 '))]
         self.assertEqual(len(motion), len(plan.job.moves))
-        for index, line in enumerate(lines):
-            if line.startswith('G0 '):
-                self.assertEqual(lines[index-1], 'M5')
-                self.assertIn('S0', line)
-            if line.startswith('G1 '):
-                self.assertTrue(lines[index-1] == 'M4 S0' or lines[index-1].startswith('G1 '))
-                self.assertIn('F600 S200', line)
         for line, move in zip(motion, plan.job.moves):
+            if line.startswith('G0 '):
+                self.assertTrue(line.endswith(' S0'))
+            else:
+                self.assertIn('F600 S200', line)
             parts = dict((p[0], float(p[1:])) for p in line.split()[1:])
             self.assertEqual((parts['X'], parts['Y']), (move.x, move.y))
-        self.assertEqual(lines.count('M4 S0'), len(plan.paths))
+        self.assertEqual(lines.count('M4 S0'), 1)
+        self.assertEqual(lines.count('M5'), 1)
         self.assertEqual(lines[-2:], ['M5', 'S0'])
         m3 = replace(plan.job, machine=replace(self.machine, laser_mode='M3'))
         self.assertIn('M3 S0\nG1', gcode(m3))

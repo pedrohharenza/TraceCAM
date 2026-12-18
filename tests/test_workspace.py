@@ -214,18 +214,18 @@ class WorkspaceTests(unittest.TestCase):
                         lines = gcode(job).splitlines()
                         motions = [(i, line) for i, line in enumerate(lines) if line.startswith(('G0 ', 'G1 '))]
                         self.assertEqual(len(motions), len(job.moves))
-                        for index, (move, (i, line)) in enumerate(zip(job.moves, motions)):
+                        if mode == 'M4':
+                            self.assertEqual(lines.count('M4 S0'), 1)
+                            self.assertEqual(lines.count('M5'), 1)
+                        for move, (i, line) in zip(job.moves, motions):
+                            if mode == 'M3':
+                                self.assertEqual(lines[i-1], 'M5' if isinstance(move, Travel) else 'M3 S0')
                             if isinstance(move, Travel):
-                                self.assertEqual(lines[i-1], 'M5')
                                 self.assertTrue(line.endswith(' S0'))
                                 self.assertTrue(line.startswith('G0 ' if move.feed is None else 'G1 '))
                                 if move.feed is not None:
                                     self.assertIn(' F123.5 ', line)
                             else:
-                                if mode == 'M3' or isinstance(job.moves[index-1], Travel):
-                                    self.assertEqual(lines[i-1], f'{mode} S0')
-                                else:
-                                    self.assertEqual(lines[i-1], motions[index-1][1])
                                 self.assertIn(f' F{fmt(move.feed)} S{fmt(move.power)}', line)
 
     def test_cooling_speed_validation_and_legacy_default(self):

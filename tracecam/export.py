@@ -78,6 +78,7 @@ def upgrade_calibration_header(text: str, machine: Machine, passes: int) -> str:
 
 def gcode(job: Job | MotionJob) -> str:
     validate_moves(job)
+    dynamic = job.machine.laser_mode == "M4"
     lines = [
         *_laser_header(job),
         f"; TraceCAM {job.title} - coordinates in mm; feed in mm/min; power in raw S units",
@@ -87,23 +88,22 @@ def gcode(job: Job | MotionJob) -> str:
         f"; elliptical spot diameters X={fmt(job.machine.laser_spot_x)} Y={fmt(job.machine.laser_spot_y)} mm",
         "; Set G54 work zero at the lower-left of the configured usable area.",
         "; Initial travel starts at the machine's current position (not shown in preview).",
-        "M5", "S0", "G21", "G90", "G94", "G17", "G54", "G92.1",
+        *(("M4 S0",) if dynamic else ("M5", "S0")),
+        "G21", "G90", "G94", "G17", "G54", "G92.1",
     ]
-    dynamic_active = False
     for index, move in enumerate(job.moves):
         if index % 512 == 0:
             checkpoint()
         xy = f"X{fmt(move.x)} Y{fmt(move.y)}"
         if isinstance(move, Expose):
-            # Repeating M4 S0 drains Klipper's lookahead between powered moves.
-            if not dynamic_active:
-                lines.append(f"{job.machine.laser_mode} S0")
-                dynamic_active = job.machine.laser_mode == "M4"
+            if not dynamic:
+                lines.append("M3 S0")
             lines.append(f"G1 {xy} F{fmt(move.feed)} S{fmt(move.power)}")
         else:
-            dynamic_active = False
+            if not dynamic:
+                lines.append("M5")
             motion = f"G0 {xy} S0" if move.feed is None else f"G1 {xy} F{fmt(move.feed)} S0"
-            lines.extend(("M5", motion))
+            lines.append(motion)
     lines.extend(("M5", "S0"))
     return "\n".join(lines) + "\n"
 
